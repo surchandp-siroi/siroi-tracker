@@ -8,6 +8,12 @@ import {
 } from 'lucide-react';
 import { useAuthStore, BRANCH_ACCOUNTS } from '@/store/useAuthStore';
 import { EditCustomerDialog } from '@/components/EditCustomerDialog';
+import {
+  ShiftCustomerBranchDialog,
+  DEFAULT_BRANCH_OPTIONS,
+  normalizeCustomerBranchKey,
+} from '@/components/ShiftCustomerBranchDialog';
+import { RiArrowLeftRightLine } from '@remixicon/react';
 import { Edit } from 'lucide-react';
 import { formatCustomerName } from '@/utils/formatCustomerName';
 
@@ -44,7 +50,9 @@ export default function CustomersPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<CustomerData | null>(null);
+  const [shiftingCustomer, setShiftingCustomer] = useState<CustomerData | null>(null);
   const [viewingCustomer, setViewingCustomer] = useState<CustomerData | null>(null);
+  const [branchFilter, setBranchFilter] = useState<string>('all');
   
   const currentUser = useAuthStore(state => state.user);
   const activePerspective = useAuthStore(state => state.activePerspective);
@@ -118,17 +126,24 @@ export default function CustomersPage() {
 
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    if (!q) return customers;
-    return customers.filter(c => 
-      (c.customer_name?.toLowerCase() || '').includes(q) ||
-      (c.pan_number?.toLowerCase() || '').includes(q) ||
-      (c.phone_number?.toLowerCase() || '').includes(q) ||
-      (c.email_id?.toLowerCase() || '').includes(q) ||
-      (c.entry_person_name?.toLowerCase() || '').includes(q) ||
-      (c.eligibility_skip_reason?.toLowerCase() || '').includes(q) ||
-      (c.loan_eligibility?.skip_reason?.toLowerCase() || '').includes(q)
-    );
-  }, [customers, searchQuery]);
+    return customers.filter(c => {
+      if (isAdmin && branchFilter !== 'all') {
+        const custBranchKey = normalizeCustomerBranchKey(c.entry_location || 'HO');
+        if (custBranchKey !== branchFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        (c.customer_name?.toLowerCase() || '').includes(q) ||
+        (c.pan_number?.toLowerCase() || '').includes(q) ||
+        (c.phone_number?.toLowerCase() || '').includes(q) ||
+        (c.email_id?.toLowerCase() || '').includes(q) ||
+        (c.entry_person_name?.toLowerCase() || '').includes(q) ||
+        (c.entry_location?.toLowerCase() || '').includes(q) ||
+        (c.eligibility_skip_reason?.toLowerCase() || '').includes(q) ||
+        (c.loan_eligibility?.skip_reason?.toLowerCase() || '').includes(q)
+      );
+    });
+  }, [customers, searchQuery, isAdmin, branchFilter]);
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-8 animate-in fade-in zoom-in-95 duration-500 pb-24">
@@ -233,25 +248,64 @@ export default function CustomersPage() {
         </div>
       </div>
 
-      {/* Refined Search Bar */}
-      <div className="relative">
-        <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-          <Search className="h-5 w-5 text-slate-400" />
+      {/* Refined Search Bar & Admin Branch Filter */}
+      <div className="space-y-3">
+        <div className="relative">
+          <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+            <Search className="h-5 w-5 text-slate-400" />
+          </div>
+          <input
+            type="text"
+            placeholder="Search by customer name, PAN number, phone, email, branch, entry person, or skip reason..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full pl-11 pr-4 h-13 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-white placeholder:text-slate-400 rounded-2xl shadow-sm focus:outline-none focus:ring-2 focus:ring-accent-500/50 focus:border-accent-500 text-sm font-medium transition-all"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery('')}
+              className="absolute inset-y-0 right-0 pr-4 flex items-center text-xs font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+            >
+              Clear
+            </button>
+          )}
         </div>
-        <input
-          type="text"
-          placeholder="Search by customer name, PAN number, phone, email, entry person, or skip reason..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="w-full pl-11 pr-4 h-13 bg-white/90 dark:bg-slate-900/90 backdrop-blur-xl border border-slate-200/80 dark:border-white/10 text-slate-900 dark:text-white placeholder:text-slate-400 rounded-2xl shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-500 text-sm font-medium transition-all"
-        />
-        {searchQuery && (
-          <button
-            onClick={() => setSearchQuery('')}
-            className="absolute inset-y-0 right-0 pr-4 flex items-center text-xs font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-          >
-            Clear
-          </button>
+
+        {isAdmin && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setBranchFilter('all')}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
+                branchFilter === 'all'
+                  ? 'bg-accent-600 text-white border-accent-600 shadow-xs'
+                  : 'bg-background-primary-default text-text-secondary border-border-button-default hover:border-border-button-hover'
+              }`}
+            >
+              All Branches ({customers.length})
+            </button>
+            {DEFAULT_BRANCH_OPTIONS.map((b) => {
+              const bKey = normalizeCustomerBranchKey(b.name);
+              const count = customers.filter(
+                (c) => normalizeCustomerBranchKey(c.entry_location || 'HO') === bKey
+              ).length;
+              const isSelected = branchFilter === bKey;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setBranchFilter(bKey)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer border ${
+                    isSelected
+                      ? 'bg-accent-600 text-white border-accent-600 shadow-xs'
+                      : 'bg-background-primary-default text-text-secondary border-border-button-default hover:border-border-button-hover'
+                  }`}
+                >
+                  {b.name} ({count})
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
 
@@ -348,19 +402,28 @@ export default function CustomersPage() {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button 
                             onClick={() => setViewingCustomer(customer)}
-                            className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors border border-slate-200/50 dark:border-white/5"
+                            className="p-1.5 text-slate-400 hover:text-accent-600 dark:hover:text-accent-400 bg-slate-50 dark:bg-slate-800 hover:bg-accent-50 dark:hover:bg-accent-950/40 rounded-lg transition-colors border border-slate-200/50 dark:border-white/5 cursor-pointer"
                             title="View Full Profile"
                           >
                             <Eye className="w-3.5 h-3.5" />
                           </button>
                           {isAdmin && (
-                            <button 
-                              onClick={() => setEditingCustomer(customer)}
-                              className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 rounded-lg transition-colors border border-slate-200/50 dark:border-white/5"
-                              title="Edit Customer"
-                            >
-                              <Edit className="w-3.5 h-3.5" />
-                            </button>
+                            <>
+                              <button 
+                                onClick={() => setShiftingCustomer(customer)}
+                                className="p-1.5 text-slate-400 hover:text-accent-600 dark:hover:text-accent-400 bg-slate-50 dark:bg-slate-800 hover:bg-accent-50 dark:hover:bg-accent-950/40 rounded-lg transition-colors border border-slate-200/50 dark:border-white/5 cursor-pointer"
+                                title="Shift Customer Branch"
+                              >
+                                <RiArrowLeftRightLine className="w-3.5 h-3.5" />
+                              </button>
+                              <button 
+                                onClick={() => setEditingCustomer(customer)}
+                                className="p-1.5 text-slate-400 hover:text-accent-600 dark:hover:text-accent-400 bg-slate-50 dark:bg-slate-800 hover:bg-accent-50 dark:hover:bg-accent-950/40 rounded-lg transition-colors border border-slate-200/50 dark:border-white/5 cursor-pointer"
+                                title="Edit Customer"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -437,10 +500,23 @@ export default function CustomersPage() {
                     {/* Bottom Metadata & Provenance Shelf */}
                     <div className="pt-4 border-t border-slate-100 dark:border-white/5 mt-4 space-y-2">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
-                          <Building className="w-3.5 h-3.5 text-indigo-500" />
-                          {customer.entry_location || 'HO'}
-                        </span>
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            onClick={() => setShiftingCustomer(customer)}
+                            title="Click to shift customer branch"
+                            className="inline-flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300 hover:text-accent-600 dark:hover:text-accent-400 px-2 py-0.5 -ms-2 rounded-lg hover:bg-accent-500/10 transition-colors cursor-pointer group/branch"
+                          >
+                            <Building className="w-3.5 h-3.5 text-accent-600 dark:text-accent-400" />
+                            <span>{customer.entry_location || 'HO'}</span>
+                            <RiArrowLeftRightLine className="w-3 h-3 opacity-0 group-hover/branch:opacity-100 text-accent-600 dark:text-accent-400 transition-opacity" />
+                          </button>
+                        ) : (
+                          <span className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-300">
+                            <Building className="w-3.5 h-3.5 text-accent-600 dark:text-accent-400" />
+                            {customer.entry_location || 'HO'}
+                          </span>
+                        )}
                         {customer.association_date && (
                           <span className="flex items-center gap-1 text-slate-400 text-[10px] font-mono">
                             <Calendar className="w-3 h-3" />
@@ -512,6 +588,40 @@ export default function CustomersPage() {
           onClose={() => setEditingCustomer(null)}
           onSuccess={() => {
             setEditingCustomer(null);
+            fetchCustomers();
+          }}
+        />
+      )}
+
+      {/* Quick Shift Customer Branch Dialog (Admin-only) */}
+      {shiftingCustomer && isAdmin && (
+        <ShiftCustomerBranchDialog
+          customer={shiftingCustomer}
+          onClose={() => setShiftingCustomer(null)}
+          onSuccess={(updated) => {
+            setCustomers((prev) =>
+              prev.map((c) =>
+                c.id === updated.id
+                  ? {
+                      ...c,
+                      entry_location: updated.entry_location,
+                      manager_name: updated.manager_name,
+                      consultant_name: updated.consultant_name,
+                    }
+                  : c
+              )
+            );
+            setViewingCustomer((prev) =>
+              prev && prev.id === updated.id
+                ? {
+                    ...prev,
+                    entry_location: updated.entry_location,
+                    manager_name: updated.manager_name,
+                    consultant_name: updated.consultant_name,
+                  }
+                : prev
+            );
+            setShiftingCustomer(null);
             fetchCustomers();
           }}
         />
@@ -874,10 +984,40 @@ export default function CustomersPage() {
 
             </div>
 
-            <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex justify-end bg-slate-50/70 dark:bg-slate-800/40">
+            <div className="p-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 bg-slate-50/70 dark:bg-slate-800/40">
+              {isAdmin ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewingCustomer;
+                      setViewingCustomer(null);
+                      setShiftingCustomer(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border-button-default bg-background-primary-default hover:bg-background-secondary-hover text-text-primary text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <RiArrowLeftRightLine className="w-3.5 h-3.5 text-accent-600" />
+                    Shift Branch
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = viewingCustomer;
+                      setViewingCustomer(null);
+                      setEditingCustomer(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-border-button-default bg-background-primary-default hover:bg-background-secondary-hover text-text-primary text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Edit className="w-3.5 h-3.5 text-accent-600" />
+                    Edit Profile
+                  </button>
+                </div>
+              ) : (
+                <div />
+              )}
               <button
                 onClick={() => setViewingCustomer(null)}
-                className="px-5 py-2 rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-semibold hover:opacity-90"
+                className="px-5 py-2 rounded-xl bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-xs font-semibold hover:opacity-90 cursor-pointer"
               >
                 Close
               </button>

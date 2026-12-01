@@ -4,9 +4,24 @@ import { useDataStore } from '@/store/useDataStore';
 import { Input, Button } from '@/components/ui';
 import { DatePicker } from '@/components/ui/date-picker';
 import { X, Loader2, ChevronDown, Landmark, Users, Briefcase, Home } from 'lucide-react';
+import {
+  RiArrowLeftRightLine,
+  RiArrowRightLine,
+  RiBuilding2Line,
+  RiShieldUserLine,
+  RiUserFollowLine,
+} from '@remixicon/react';
 import { NumericFormat } from 'react-number-format';
 import { formatCustomerName, mapCustomerTypeToCategory, mapCategoryToCustomerType } from '@/utils/formatCustomerName';
 import { CHANNEL_PARTNER_OPTIONS } from '@/pages/CustomerDataEntryPage';
+import {
+  DEFAULT_BRANCH_OPTIONS,
+  type BranchOption,
+  normalizeCustomerBranchKey,
+  resolveCanonicalBranchName,
+  resolveDefaultManagerForBranch,
+} from '@/components/ShiftCustomerBranchDialog';
+import { toast } from '@/components/base/toast/toast';
 
 type CustomerData = any;
 
@@ -18,8 +33,132 @@ interface EditCustomerDialogProps {
 
 export function EditCustomerDialog({ customer, onClose, onSuccess }: EditCustomerDialogProps) {
   const products = useDataStore(state => state.products);
+  const storeBranches = useDataStore(state => state.branches);
+  const storeConsultants = useDataStore(state => state.consultants);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const branchOptions = useMemo<BranchOption[]>(() => {
+    const map = new Map<string, BranchOption>();
+    DEFAULT_BRANCH_OPTIONS.forEach((b) => {
+      map.set(normalizeCustomerBranchKey(b.name), b);
+    });
+    storeBranches.forEach((b) => {
+      if (!b.name || b.name === 'HO' || b.name === 'Test Branch') return;
+      const key = normalizeCustomerBranchKey(b.name);
+      const existing = map.get(key);
+      if (existing) {
+        map.set(key, {
+          ...existing,
+          managerName: b.managerName || existing.managerName,
+        });
+      } else {
+        map.set(key, {
+          id: b.id,
+          name: b.name,
+          managerName: b.managerName || '',
+          subtitle: `${b.name} Branch`,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [storeBranches]);
+
+  const originalRawLocation = (customer.entry_location || 'HO').trim();
+  const initialCanonicalBranch = resolveCanonicalBranchName(originalRawLocation, branchOptions);
+
+  // Branch & Governance State (Admin-only)
+  const [entryLocation, setEntryLocation] = useState<string>(initialCanonicalBranch);
+  const [managerName, setManagerName] = useState<string>(
+    customer.manager_name?.trim() || resolveDefaultManagerForBranch(initialCanonicalBranch, branchOptions)
+  );
+  const [consultantName, setConsultantName] = useState<string>(customer.consultant_name?.trim() || '');
+  const [approvedConsultants, setApprovedConsultants] = useState<Array<{ name: string; branch: string }>>([]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchConsultants = async () => {
+      try {
+        const { data } = await supabase
+          .from('consultants')
+          .select('name, associated_branch')
+          .eq('status', 'approved')
+          .order('name');
+        if (active && data) {
+          setApprovedConsultants(
+            data
+              .map((c: any) => ({
+                name: c.name?.replace(/\s+/g, ' ').trim() || '',
+                branch: c.associated_branch?.trim() || '',
+              }))
+              .filter((c: any) => Boolean(c.name))
+          );
+        }
+      } catch {
+        // Fallback to storeConsultants
+      }
+    };
+    fetchConsultants();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const allConsultants = useMemo(() => {
+    const map = new Map<string, { name: string; branch: string }>();
+    approvedConsultants.forEach((c) => map.set(c.name, c));
+    storeConsultants.forEach((c) => {
+      const clean = c.name?.replace(/\s+/g, ' ').trim();
+      if (clean && !map.has(clean)) {
+        map.set(clean, { name: clean, branch: c.associated_branch?.trim() || '' });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [approvedConsultants, storeConsultants]);
+
+  const branchConsultants = useMemo(() => {
+    const targetKey = normalizeCustomerBranchKey(entryLocation);
+    return allConsultants.filter((c) => normalizeCustomerBranchKey(c.branch) === targetKey);
+  }, [allConsultants, entryLocation]);
+
+  const managerChoices = useMemo(() => {
+    const set = new Set<string>();
+    branchOptions.forEach((b) => {
+      if (b.managerName) set.add(b.managerName);
+    });
+    if (customer.manager_name?.trim()) {
+      set.add(customer.manager_name.trim());
+    }
+    return Array.from(set);
+  }, [branchOptions, customer.manager_name]);
+
+  const handleBranchChange = (nextBranchName: string) => {
+    setEntryLocation(nextBranchName);
+    const defaultMgr = resolveDefaultManagerForBranch(nextBranchName, branchOptions);
+    if (defaultMgr) {
+      setManagerName(defaultMgr);
+    }
+    if (consultantName) {
+      const matchedCons = allConsultants.find(
+        (c) => c.name.toLowerCase() === consultantName.toLowerCase()
+      );
+      if (
+        matchedCons &&
+        normalizeCustomerBranchKey(matchedCons.branch) !== normalizeCustomerBranchKey(nextBranchName)
+      ) {
+        setConsultantName('');
+      }
+    }
+  };
+
+  const isBranchShifting =
+    normalizeCustomerBranchKey(entryLocation) !== normalizeCustomerBranchKey(originalRawLocation) ||
+    entryLocation !== originalRawLocation;
+
+  const originalConsultant = customer.consultant_name?.trim() || '';
+  const isOriginalConsultantInTarget = branchConsultants.some(
+    (c) => c.name.toLowerCase() === originalConsultant.toLowerCase()
+  );
 
   // Core Form State
   const [customerName, setCustomerName] = useState(formatCustomerName(customer.customer_name || '', true));
@@ -125,6 +264,9 @@ export function EditCustomerDialog({ customer, onClose, onSuccess }: EditCustome
           anniversary: anniversary || null,
           channel_partner: channelPartner.trim() || null,
           tracking_number: trackingNumber.trim() || null,
+          entry_location: entryLocation,
+          manager_name: managerName.trim() || null,
+          consultant_name: consultantName.trim() || null,
 
           // Loan-specific KYC
           father_name: isLoan ? (fatherName.trim() || null) : null,
@@ -159,6 +301,11 @@ export function EditCustomerDialog({ customer, onClose, onSuccess }: EditCustome
         .eq('id', customer.id);
 
       if (updateError) throw updateError;
+      toast.saved('Customer profile updated', {
+        description: isBranchShifting
+          ? `${formatCustomerName(customerName, true)} shifted to ${entryLocation}.`
+          : 'Applicant details have been saved.',
+      });
       onSuccess();
     } catch (err: any) {
       setError(err.message || 'Failed to update customer.');
@@ -194,6 +341,94 @@ export function EditCustomerDialog({ customer, onClose, onSuccess }: EditCustome
           
           <form id="edit-customer-form" onSubmit={handleSubmit} className="space-y-5">
             
+            {/* Branch & Governance Assignment (Admin-Only) */}
+            <div className="p-3.5 rounded-xl bg-accent-500/10 border border-accent-500/25 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-accent-500/20 pb-2">
+                <span className="text-xs font-bold text-text-primary uppercase tracking-wider flex items-center gap-1.5">
+                  <RiArrowLeftRightLine className="size-4 text-accent-600" aria-hidden />
+                  Recorded Branch &amp; Governance
+                </span>
+                {isBranchShifting ? (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-accent-600 text-white">
+                    <span>{originalRawLocation}</span>
+                    <RiArrowRightLine className="size-3" aria-hidden />
+                    <span>{entryLocation}</span>
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-text-secondary font-medium">
+                    Controls branch manager &amp; terminal visibility
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
+                    <RiBuilding2Line className="size-3.5 text-foreground-icon-tertiary" aria-hidden />
+                    <span>Branch Location</span>
+                  </label>
+                  <select
+                    value={entryLocation}
+                    onChange={(e) => handleBranchChange(e.target.value)}
+                    className="w-full h-10 bg-background-primary-default border border-border-button-default text-text-primary rounded-lg px-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-border-focus-ring"
+                  >
+                    {branchOptions.map((b) => (
+                      <option key={b.id} value={b.name}>
+                        {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
+                    <RiShieldUserLine className="size-3.5 text-foreground-icon-tertiary" aria-hidden />
+                    <span>Branch Manager</span>
+                  </label>
+                  <select
+                    value={managerName}
+                    onChange={(e) => setManagerName(e.target.value)}
+                    className="w-full h-10 bg-background-primary-default border border-border-button-default text-text-primary rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-border-focus-ring"
+                  >
+                    <option value="">Unassigned</option>
+                    {managerChoices.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-semibold text-text-secondary uppercase tracking-wider flex items-center gap-1.5">
+                    <RiUserFollowLine className="size-3.5 text-foreground-icon-tertiary" aria-hidden />
+                    <span>Consultant / Partner</span>
+                  </label>
+                  <select
+                    value={consultantName}
+                    onChange={(e) => setConsultantName(e.target.value)}
+                    className="w-full h-10 bg-background-primary-default border border-border-button-default text-text-primary rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-border-focus-ring"
+                  >
+                    <option value="">Direct / Walk-in</option>
+                    {originalConsultant && !isOriginalConsultantInTarget && (
+                      <option value={originalConsultant}>
+                        {originalConsultant} (Keep Existing)
+                      </option>
+                    )}
+                    {branchConsultants.length > 0 && (
+                      <optgroup label={`${entryLocation} Connectors`}>
+                        {branchConsultants.map((c) => (
+                          <option key={c.name} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                </div>
+              </div>
+            </div>
+
             {/* Core Identification */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-1.5">
@@ -474,7 +709,7 @@ export function EditCustomerDialog({ customer, onClose, onSuccess }: EditCustome
               <Button type="button" variant="secondary" onClick={onClose} className="h-10 px-4 rounded-xl">
                 Cancel
               </Button>
-              <Button type="submit" disabled={isLoading} className="h-10 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-medium shadow-md">
+              <Button type="submit" disabled={isLoading} className="h-10 px-6 rounded-xl bg-button-primary hover:opacity-95 text-white font-medium shadow-md cursor-pointer">
                 {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save Changes'}
               </Button>
             </div>
