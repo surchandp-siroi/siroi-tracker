@@ -1,5 +1,6 @@
-import { useDataStore } from '@/store/useDataStore';
-import { useAuthStore, INITIAL_AUTHORIZED_USERS } from '@/store/useAuthStore';
+import { useDataStore, filterEntriesForViewer } from '@/store/useDataStore';
+import { useAuthStore, INITIAL_AUTHORIZED_USERS, isSharjuAccount } from '@/store/useAuthStore';
+import { Button as BuiButton } from '@/components/base/buttons/button';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, Input } from '@/components/ui';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, AreaChart, Area } from 'recharts';
@@ -27,6 +28,7 @@ import {
   RiStore2Line,
   RiBankLine,
   RiBuilding4Line,
+  RiAddLine,
 } from '@remixicon/react';
 import { cx } from '@/utils/cx';
 import { toast } from '@/components/base/toast/toast';
@@ -238,7 +240,7 @@ const BranchFlipCard = ({ branch, productsList, productColors, branchColor }: an
 };
 
 export default function DashboardOverview() {
-  const { products, channels, branches, entries, branchTargets, setBranchTarget } = useDataStore();
+  const { products, channels, branches, entries, branchTargets, setBranchTarget, hiddenConsultantLookup } = useDataStore();
   const {
     user,
     authorizedUsers,
@@ -281,6 +283,7 @@ export default function DashboardOverview() {
     ['tomas@siroiforex.com', 'surchanddsingh@siroiforex.com', 'sharjuthoudam@siroiforex.com', 'executive@siroiforex.com'].includes(
       user?.email?.toLowerCase() || ''
     );
+  const isSharju = isSharjuAccount(user?.email);
   const isRealManager = user?.role === 'manager';
 
   // Effective manager scoping: active if manager user OR admin previewing manager perspective
@@ -365,8 +368,12 @@ export default function DashboardOverview() {
 
   // Include all non-deleted entries without mutually exclusive daily/monthly overrides
   const validEntries = useMemo(() => {
-    return entries.filter(e => !e.isDeleted);
-  }, [entries]);
+    return filterEntriesForViewer(
+      entries.filter(e => !e.isDeleted),
+      hiddenConsultantLookup,
+      isManager
+    );
+  }, [entries, hiddenConsultantLookup, isManager]);
 
   const filteredEntries = useMemo(() => {
     return validEntries.filter(entry => {
@@ -387,7 +394,7 @@ export default function DashboardOverview() {
         }
       }
     });
-  }, [entries, selectedDate, viewMode, selectedMonth, selectedYear, fyStart]);
+  }, [validEntries, selectedDate, viewMode, selectedMonth, selectedYear, fyStart]);
 
   const [kpiCategory, setKpiCategory] = useState<string>('All Products');
 
@@ -1024,6 +1031,28 @@ export default function DashboardOverview() {
           </p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
+          {isSharju && (
+            <>
+              <BuiButton
+                variant="primary"
+                size="small"
+                leadingIcon={RiAddLine}
+                onClick={() => navigate('/entry')}
+                className="hidden sm:inline-flex"
+              >
+                Data Entry
+              </BuiButton>
+              <BuiButton
+                variant="primary"
+                size="small"
+                iconOnly
+                leadingIcon={RiAddLine}
+                aria-label="Open Data Entry"
+                onClick={() => navigate('/entry')}
+                className="sm:hidden"
+              />
+            </>
+          )}
           <span className="text-caption-1-semibold px-2.5 py-1 rounded-full bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-300 border border-accent-500/30">
             {financialYear}
           </span>

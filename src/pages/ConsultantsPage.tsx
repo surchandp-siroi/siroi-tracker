@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { Consultant } from '@/store/useDataStore';
-import { useAuthStore, BRANCH_ACCOUNTS } from '@/store/useAuthStore';
+import { Consultant, useDataStore } from '@/store/useDataStore';
+import { useAuthStore, BRANCH_ACCOUNTS, isSharjuAccount } from '@/store/useAuthStore';
+import { Button as BuiButton } from '@/components/base/buttons/button';
+import { toast } from '@/components/base/toast/toast';
+import { RiAddLine, RiEyeLine, RiEyeOffLine } from '@remixicon/react';
 import { getBankLogoPath } from '@/utils/bankMapper';
 import { 
   Users, UserCheck, Phone, Mail, MapPin, Building2, CreditCard, 
@@ -61,9 +65,12 @@ const BankIcon = ({ bankName, className }: { bankName?: string, className?: stri
 };
 
 export default function ConsultantsPage() {
+  const navigate = useNavigate();
+  const toggleConsultantVisibility = useDataStore(state => state.toggleConsultantVisibility);
   const [consultants, setConsultants] = useState<Consultant[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>('All');
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
@@ -73,6 +80,7 @@ export default function ConsultantsPage() {
   const activeManagerBranch = useAuthStore(state => state.activeManagerBranch);
 
   const isRealAdmin = currentUser?.role === 'admin' || ['tomas@siroiforex.com', 'surchanddsingh@siroiforex.com', 'sharjuthoudam@siroiforex.com', 'executive@siroiforex.com'].includes(currentUser?.email?.toLowerCase() || '');
+  const isSharju = isSharjuAccount(currentUser?.email);
   const isRealManager = currentUser?.role === 'manager';
 
   const isAdmin = isRealAdmin && activePerspective === 'admin';
@@ -92,7 +100,48 @@ export default function ConsultantsPage() {
 
   useEffect(() => {
     fetchConsultants();
-  }, [allowedAliases]);
+    const channel = supabase
+      .channel('consultants_roster_realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'consultants' },
+        () => {
+          fetchConsultants();
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [allowedAliases, isManager]);
+
+  const handleToggleVisibility = async (consultant: Consultant) => {
+    if (!isSharju) return;
+    const nextHidden = !Boolean(consultant.hidden_from_statehead);
+    setTogglingId(consultant.id);
+    const ok = await toggleConsultantVisibility(consultant.id, nextHidden);
+    setTogglingId(null);
+    if (ok) {
+      setConsultants((prev) =>
+        prev.map((c) =>
+          c.id === consultant.id ? { ...c, hidden_from_statehead: nextHidden } : c
+        )
+      );
+      toast.saved(
+        nextHidden ? 'Consultant hidden from State Head' : 'Consultant visible to State Head',
+        {
+          description: nextHidden
+            ? `${consultant.name} and their business are now hidden from State Heads & Branch Data Entry.`
+            : `${consultant.name} and their business are now visible to their branch State Head.`,
+        }
+      );
+    } else {
+      toast('Action failed', {
+        description: 'Could not update consultant visibility. Please try again.',
+        status: 'neutral',
+      });
+    }
+  };
 
   const fetchConsultants = async () => {
     setIsLoading(true);
@@ -112,13 +161,17 @@ export default function ConsultantsPage() {
       if (error) {
         console.error('Error fetching consultants:', error);
       } else if (data) {
-        if (isManager && allowedAliases && allowedAliases.length > 0) {
-          const lowerAllowed = allowedAliases.map(l => l.toLowerCase());
-          const scoped = data.filter(c => 
-            lowerAllowed.includes((c.associated_branch || '').toLowerCase().trim()) ||
-            lowerAllowed.includes((c.state || '').toLowerCase().trim()) ||
-            lowerAllowed.some(al => (c.associated_branch || '').toLowerCase().includes(al))
-          );
+        if (isManager) {
+          const lowerAllowed = (allowedAliases || []).map(l => l.toLowerCase());
+          const scoped = data.filter((c: any) => {
+            if (c.hidden_from_statehead) return false;
+            if (lowerAllowed.length === 0) return true;
+            return (
+              lowerAllowed.includes((c.associated_branch || '').toLowerCase().trim()) ||
+              lowerAllowed.includes((c.state || '').toLowerCase().trim()) ||
+              lowerAllowed.some(al => (c.associated_branch || '').toLowerCase().includes(al))
+            );
+          });
           setConsultants(scoped as Consultant[]);
         } else {
           setConsultants(data as Consultant[]);
@@ -242,7 +295,17 @@ export default function ConsultantsPage() {
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          {isSharju && isAdmin && (
+            <BuiButton
+              variant="primary"
+              size="small"
+              leadingIcon={RiAddLine}
+              onClick={() => navigate('/entry')}
+            >
+              Data Entry
+            </BuiButton>
+          )}
           <button
             onClick={fetchConsultants}
             disabled={isLoading}
@@ -446,11 +509,40 @@ export default function ConsultantsPage() {
                           </div>
                         </div>
 
-                        {/* Status Badge */}
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                          Approved
-                        </span>
+                        {/* Status & Sharju Visibility Controls */}
+                        <div className="flex flex-col items-end gap-1.5 shrink-0">
+                          {consultant.hidden_from_statehead && isAdmin ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                              <RiEyeOffLine className="w-3 h-3" />
+                              Hidden from Branch
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              Approved
+                            </span>
+                          )}
+                          {isSharju && isAdmin && (
+                            <BuiButton
+                              variant={consultant.hidden_from_statehead ? 'secondary' : 'ghost'}
+                              size="xs"
+                              leadingIcon={consultant.hidden_from_statehead ? RiEyeLine : RiEyeOffLine}
+                              disabled={togglingId === cId}
+                              onClick={() => handleToggleVisibility(consultant)}
+                              title={
+                                consultant.hidden_from_statehead
+                                  ? 'Unhide consultant and their business for State Head'
+                                  : 'Hide consultant and their business from State Head & Data Entry'
+                              }
+                            >
+                              {togglingId === cId
+                                ? 'Saving...'
+                                : consultant.hidden_from_statehead
+                                  ? 'Unhide'
+                                  : 'Hide'}
+                            </BuiButton>
+                          )}
+                        </div>
                       </div>
 
                       {/* Contact Info Shelf */}

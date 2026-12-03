@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useDataStore } from '@/store/useDataStore';
-import { useAuthStore, BRANCH_ACCOUNTS } from '@/store/useAuthStore';
+import { useAuthStore, BRANCH_ACCOUNTS, isSharjuAccount } from '@/store/useAuthStore';
 import { Button, Input } from '@/components/ui';
 import { DatePicker } from '@/components/ui/date-picker';
 import { 
@@ -302,19 +302,33 @@ export default function CustomerDataEntryPage() {
     }, [userBranchName, isAdmin, entryLocation]);
 
     // Fetch approved consultants directly from Supabase for guaranteed real-time availability
+    const [hiddenConsultantNames, setHiddenConsultantNames] = useState<Set<string>>(new Set());
+    const isSharjuPortalUser = isSharjuAccount(currentUser?.email);
+
     useEffect(() => {
         const fetchApprovedConsultants = async () => {
             try {
-                const { data, error } = await supabase
+                const { data } = await supabase
                     .from('consultants')
-                    .select('name, associated_branch')
+                    .select('name, associated_branch, hidden_from_statehead')
                     .eq('status', 'approved')
                     .order('name');
                 if (data && data.length > 0) {
-                    const list = data.map((c: any) => ({
-                        name: c.name?.replace(/\s+/g, ' ').trim() || '',
-                        branch: c.associated_branch?.trim() || ''
-                    })).filter(c => Boolean(c.name));
+                    const hiddenSet = new Set<string>();
+                    data.forEach((c: any) => {
+                        if (c.hidden_from_statehead && c.name) {
+                            hiddenSet.add(c.name.replace(/\s+/g, ' ').trim().toLowerCase());
+                        }
+                    });
+                    setHiddenConsultantNames(hiddenSet);
+
+                    const list = data
+                        .filter((c: any) => isSharjuPortalUser || !c.hidden_from_statehead)
+                        .map((c: any) => ({
+                            name: c.name?.replace(/\s+/g, ' ').trim() || '',
+                            branch: c.associated_branch?.trim() || ''
+                        }))
+                        .filter(c => Boolean(c.name));
                     setConsultantOptions(list);
                 }
             } catch (err) {
@@ -322,7 +336,7 @@ export default function CustomerDataEntryPage() {
             }
         };
         fetchApprovedConsultants();
-    }, []);
+    }, [isSharjuPortalUser]);
 
     // Consolidated consultant options (merging Supabase query + dataStore)
     const allConsultants = useMemo(() => {
@@ -331,6 +345,9 @@ export default function CustomerDataEntryPage() {
             if (c.name) map.set(c.name, c);
         });
         consultants.forEach(c => {
+            if (!isSharjuPortalUser && (c.hidden_from_statehead || hiddenConsultantNames.has((c.name || '').replace(/\s+/g, ' ').trim().toLowerCase()))) {
+                return;
+            }
             if (c.name) {
                 const clean = c.name.replace(/\s+/g, ' ').trim();
                 if (!map.has(clean)) {
@@ -339,7 +356,7 @@ export default function CustomerDataEntryPage() {
             }
         });
         return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-    }, [consultantOptions, consultants]);
+    }, [consultantOptions, consultants, isSharjuPortalUser, hiddenConsultantNames]);
 
     // Filter consultants strictly by the active branch (entryLocation or user's branch)
     const branchConsultants = useMemo(() => {
@@ -1483,7 +1500,12 @@ export default function CustomerDataEntryPage() {
                 setBirthday(data.birthday || '');
                 setAnniversary(data.anniversary || '');
                 if (data.entry_person_name) setEntryPersonName(data.entry_person_name);
-                setConsultantName(data.consultant_name || '');
+                const existingConsNorm = (data.consultant_name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                if (isSharjuPortalUser || !hiddenConsultantNames.has(existingConsNorm)) {
+                    setConsultantName(data.consultant_name || '');
+                } else {
+                    setConsultantName('');
+                }
                 setManagerName(data.manager_name || '');
                 setChannelPartner(data.channel_partner || '');
                 setTrackingNumber(data.tracking_number || '');

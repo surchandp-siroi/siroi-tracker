@@ -1,4 +1,4 @@
-import { useDataStore } from '@/store/useDataStore';
+import { useDataStore, filterEntriesForViewer } from '@/store/useDataStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { Card, CardContent, CardHeader, Input } from '@/components/ui';
 import { DatePicker } from '@/components/ui/date-picker';
@@ -6,8 +6,9 @@ import { Calendar, TrendingUp } from 'lucide-react';
 import { useMemo, useState, useEffect } from 'react';
 
 export default function ProductsPage() {
-  const { products, channels, branches, entries } = useDataStore();
-  const { user } = useAuthStore();
+  const { products, channels, branches, entries, hiddenConsultantLookup } = useDataStore();
+  const { user, activePerspective } = useAuthStore();
+  const isViewerManager = user?.role === 'manager' || user?.role === 'statehead' || activePerspective === 'manager';
 
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -50,7 +51,11 @@ export default function ProductsPage() {
     const sdIsNewFY = sdMonth >= 3;
     const sdFyStart = sdIsNewFY ? sdYear : sdYear - 1;
 
-    const validEntries = entries.filter(e => !e.isDeleted);
+    const validEntries = filterEntriesForViewer(
+      entries.filter(e => !e.isDeleted),
+      hiddenConsultantLookup,
+      isViewerManager
+    );
 
     validEntries.forEach(entry => {
       const branchMatch = selectedBranch === 'all' || entry.branchId === selectedBranch;

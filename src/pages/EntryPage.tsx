@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
 import { format } from 'date-fns';
-import { useAuthStore } from '@/store/useAuthStore';
+import { useAuthStore, isSharjuAccount } from '@/store/useAuthStore';
 import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { supabase } from '@/lib/supabase';
 import { Button, Card, CardContent, CardHeader, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui';
+import { Button as BuiButton } from '@/components/base/buttons/button';
+import { RiArrowRightLine } from '@remixicon/react';
 import { UploadCloud, FileSpreadsheet, Loader2, Save, LogOut, CheckCircle2, Trash2, IndianRupee, Layers, Tag, Network, AlertTriangle, X, AlertCircle, Download, Calendar, ChevronDown, Search, Filter, Check, Plus, ArrowRight, Lock, Clock, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
-import { useDataStore, EntryItem } from '@/store/useDataStore';
+import { useDataStore, EntryItem, isEntryItemFromHiddenConsultant, isCustomerFromHiddenConsultant } from '@/store/useDataStore';
 import * as XLSX from 'xlsx';
 import { NumericFormat } from 'react-number-format';
 import { ThemeSelect, SelectOption } from '../components/ThemeSelect';
@@ -174,7 +176,7 @@ const MONTHLY_OPTIONS = generateMonthlyOptions();
 export default function DataEntryTerminal() {
     const { user, isInitialized, logout } = useAuthStore();
     const navigate = useNavigate();
-    const { products, channels, branches, branchTargets, orgMembers, consultants } = useDataStore();
+    const { products, channels, branches, branchTargets, orgMembers, consultants, hiddenConsultantLookup } = useDataStore();
 
     const [entryMode, setEntryMode] = useState<'daily' | 'monthly'>(
         new Date() >= new Date('2026-01-01T00:00:00Z') ? 'daily' : 'monthly'
@@ -416,10 +418,11 @@ export default function DataEntryTerminal() {
     const allowDeletion = hasExistingEntry && (user?.role === 'admin' || daysSinceCreation < 60);
     const daysRemaining = Math.max(0, 60 - daysSinceCreation);
 
-    const isBackdoor = user?.role === 'admin' || user?.email === 'executive@siroiforex.com';
+    const isSharju = isSharjuAccount(user?.email);
+    const isBackdoor = isSharju;
     const activeBranchId = isBackdoor ? adminSelectedBranch : user?.branchId;
-    const isExecutive = user?.email === 'executive@siroiforex.com';
-    const isExecutiveOverride = hasExistingEntry && isExecutive;
+    const isExecutive = false;
+    const isExecutiveOverride = false;
     const isMIS = user?.email?.toLowerCase().startsWith('mis.');
 
     // Projection logic
@@ -489,6 +492,7 @@ export default function DataEntryTerminal() {
 
     const branchConsultants = useMemo(() => {
         return consultants.filter(c => {
+            if (!isSharju && c.hidden_from_statehead) return false;
             if (!c.associated_branch) return true;
             const cb = c.associated_branch.toLowerCase().trim();
             const ab = activeBranchName.toLowerCase().trim();
@@ -499,7 +503,7 @@ export default function DataEntryTerminal() {
             }
             return false;
         });
-    }, [consultants, activeBranchName]);
+    }, [consultants, activeBranchName, isSharju]);
 
     const locationEmployeesCache = useRef<Record<string, string[]>>({});
     useEffect(() => {
@@ -541,7 +545,7 @@ export default function DataEntryTerminal() {
         const loadCustomerDirectory = async () => {
             const { data, error: custErr } = await supabase
                 .from('customer_data')
-                .select('id, customer_name, phone_number, email_id, address, current_address_landmark, city, district, state, pincode, permanent_address, company_name, entry_location, entry_person_name, pan_number, created_at, category, product, amount')
+                .select('id, customer_name, phone_number, email_id, address, current_address_landmark, city, district, state, pincode, permanent_address, company_name, entry_location, entry_person_name, consultant_name, pan_number, created_at, category, product, amount')
                 .order('customer_name', { ascending: true });
             if (!custErr && data && isMounted) {
                 setCustomerRecords(data);
@@ -569,7 +573,7 @@ export default function DataEntryTerminal() {
     const scopedCustomerCache = useRef<Record<string, any[]>>({});
     useEffect(() => {
         scopedCustomerCache.current = {};
-    }, [customerRecords, activeBranchName]);
+    }, [customerRecords, activeBranchName, hiddenConsultantLookup, isSharju]);
 
     const getScopedCustomers = useCallback((branchLocationName?: string) => {
         const targetBranch = (branchLocationName || activeBranchName || '').toLowerCase().trim();
@@ -578,6 +582,7 @@ export default function DataEntryTerminal() {
         }
         const filtered = customerRecords.filter(c => {
             if (!c.customer_name || !c.customer_name.trim()) return false;
+            if (!isSharju && isCustomerFromHiddenConsultant(c, hiddenConsultantLookup)) return false;
             if (!targetBranch || !c.entry_location) return true;
             const loc = String(c.entry_location).toLowerCase().trim();
             if (loc === targetBranch || loc.includes(targetBranch) || targetBranch.includes(loc)) return true;
@@ -600,7 +605,7 @@ export default function DataEntryTerminal() {
         });
         scopedCustomerCache.current[targetBranch] = result;
         return result;
-    }, [customerRecords, activeBranchName]);
+    }, [customerRecords, activeBranchName, hiddenConsultantLookup, isSharju]);
 
     // Unsaved Guard
     const isDirty = !hasExistingEntry && items.length > 0;
@@ -608,15 +613,26 @@ export default function DataEntryTerminal() {
     useEffect(() => {
         if (isInitialized && !user) {
             navigate('/');
+            return;
         }
-        // Auto-select first branch for admin / backdoor
+        if (isInitialized && user && !isSharju && !isMIS) {
+            navigate('/dashboard', { replace: true });
+            return;
+        }
+        // Auto-select first branch for Sharju
         if (isBackdoor && branches.length > 0 && !adminSelectedBranch) {
             const available = branches.filter(b => b.name !== 'HO' && b.name !== 'Test Branch');
             if (available.length > 0) {
                 setAdminSelectedBranch(available[0].id);
             }
         }
-    }, [user, isInitialized, navigate, branches, adminSelectedBranch, isBackdoor]);
+    }, [user, isInitialized, navigate, branches, adminSelectedBranch, isBackdoor, isSharju, isMIS]);
+
+    // Invalidate entry cache if consultant visibility flags change
+    useEffect(() => {
+        fetchCache.current = {};
+        setRefreshTrigger(p => p + 1);
+    }, [hiddenConsultantLookup]);
 
     // Derived mode
     const isDailyMode = entryMode === 'daily';
@@ -708,10 +724,18 @@ export default function DataEntryTerminal() {
                         const projectionData = snap.find((e: any) => e.recordType === 'projection');
 
                         if (achievementData) {
-                            setHasExistingEntry(true);
-                            const normItems = (achievementData.items || []).map(normalizeItem);
-                            fetchCache.current[cacheKey] = { ...achievementData, items: normItems, _proj: projectionData };
-                            setItems(normItems);
+                            const rawNormItems = (achievementData.items || []).map(normalizeItem);
+                            const visibleNormItems = isSharju
+                                ? rawNormItems
+                                : rawNormItems.filter((it: any) => !isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup));
+                            setHasExistingEntry(visibleNormItems.length > 0 || isSharju);
+                            fetchCache.current[cacheKey] = {
+                                ...achievementData,
+                                empty: visibleNormItems.length === 0 && !isSharju,
+                                items: visibleNormItems,
+                                _proj: projectionData,
+                            };
+                            setItems(visibleNormItems);
                             setCurrentEntryId(achievementData.id);
                             setEntryCreatedAt(achievementData.createdAt || null);
                         } else {
@@ -748,6 +772,9 @@ export default function DataEntryTerminal() {
                         const aggregatedItems: EntryItem[] = [];
                         achievementEntries.forEach((entry: any) => {
                             (entry.items || []).forEach((it: any) => {
+                                if (!isSharju && isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)) {
+                                    return;
+                                }
                                 aggregatedItems.push(normalizeItem({
                                     ...it,
                                     date: it.date || entry.entryDate,
@@ -1447,7 +1474,7 @@ export default function DataEntryTerminal() {
                 // Check if an entry already exists for this branch+date+mode+recordType
                 const { data: existing } = await supabase
                     .from('entries')
-                    .select('id, recordType')
+                    .select('id, items, recordType')
                     .eq('branchId', activeBranchId)
                     .eq('entryDate', dateStr)
                     .eq('mode', entryMode);
@@ -1456,10 +1483,18 @@ export default function DataEntryTerminal() {
                 let savedId: string | null = null;
 
                 if (achievementRow) {
+                    const preservedHiddenItems = isSharju
+                        ? []
+                        : ((achievementRow.items || []) as any[]).filter((it: any) =>
+                            isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                        );
+                    const finalItems = [...payload.items, ...preservedHiddenItems];
+                    const finalTotal = finalItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+
                     // Update the existing achievement entry with verification
                     const { data: updateData, error: updateError } = await supabase
                         .from('entries')
-                        .update({ items: payload.items, totalAmount, recordType: 'achievement', authorId: user?.id, authorEmail: user?.email, location: user?.latestLocation || null })
+                        .update({ items: finalItems, totalAmount: finalTotal, recordType: 'achievement', authorId: user?.id, authorEmail: user?.email, location: user?.latestLocation || null })
                         .eq('id', achievementRow.id)
                         .select('id');
                     if (updateError) throw new Error(updateError.message);
@@ -1490,7 +1525,7 @@ export default function DataEntryTerminal() {
                 // Fetch existing entries in this date range
                 const { data: existingEntries } = await supabase
                     .from('entries')
-                    .select('id, entryDate, recordType')
+                    .select('id, entryDate, items, recordType')
                     .eq('branchId', activeBranchId)
                     .gte('entryDate', startDateStr)
                     .lte('entryDate', endDateStr)
@@ -1500,7 +1535,6 @@ export default function DataEntryTerminal() {
                 const handledEntryIds = new Set<string>();
 
                 for (const [d, groupItems] of Object.entries(dateGroups)) {
-                    const groupTotal = groupItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
                     const cleanGroupItems = groupItems.map(it => {
                         const { _entryId, _entryDate, _isSessionEditing, ...rest } = it as any;
                         return rest;
@@ -1509,10 +1543,18 @@ export default function DataEntryTerminal() {
                     const existingForDate = achievementEntries.find(e => e.entryDate === d);
                     if (existingForDate) {
                         handledEntryIds.add(existingForDate.id);
+                        const preservedHidden = isSharju
+                            ? []
+                            : ((existingForDate.items || []) as any[]).filter((it: any) =>
+                                isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                            );
+                        const finalRangeItems = [...cleanGroupItems, ...preservedHidden];
+                        const groupTotal = finalRangeItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+
                         const { data: updData, error: updErr } = await supabase
                             .from('entries')
                             .update({
-                                items: cleanGroupItems,
+                                items: finalRangeItems,
                                 totalAmount: groupTotal,
                                 recordType: 'achievement',
                                 authorId: user?.id,
@@ -1526,6 +1568,7 @@ export default function DataEntryTerminal() {
                             throw new Error(`Unable to update records for ${d}: Database permissions prevented update.`);
                         }
                     } else {
+                        const groupTotal = cleanGroupItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
                         const { data: insData, error: insErr } = await supabase
                             .from('entries')
                             .insert([{
@@ -1546,13 +1589,26 @@ export default function DataEntryTerminal() {
                     }
                 }
 
-                // If an existing entry in this date range no longer has any items, remove or clear it
+                // If an existing entry in this date range no longer has visible items, preserve hidden items or remove
                 for (const ex of achievementEntries) {
                     if (!handledEntryIds.has(ex.id)) {
-                        await supabase
-                            .from('entries')
-                            .delete()
-                            .eq('id', ex.id);
+                        const preservedHidden = isSharju
+                            ? []
+                            : ((ex.items || []) as any[]).filter((it: any) =>
+                                isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                            );
+                        if (preservedHidden.length > 0) {
+                            const hiddenTotal = preservedHidden.reduce((sum: number, it: any) => sum + (Number(it.amount) || 0), 0);
+                            await supabase
+                                .from('entries')
+                                .update({ items: preservedHidden, totalAmount: hiddenTotal })
+                                .eq('id', ex.id);
+                        } else {
+                            await supabase
+                                .from('entries')
+                                .delete()
+                                .eq('id', ex.id);
+                        }
                     }
                 }
             }
@@ -1686,7 +1742,21 @@ export default function DataEntryTerminal() {
             // Immediately clear in-memory cache to prevent stale re-render
             fetchCache.current = {};
 
-            if (selectedCount === totalCount) {
+            let preservedHiddenItems: any[] = [];
+            if (!isSharju) {
+                const { data: dbRow } = await supabase
+                    .from('entries')
+                    .select('items')
+                    .eq('id', currentEntryId)
+                    .maybeSingle();
+                if (dbRow?.items && Array.isArray(dbRow.items)) {
+                    preservedHiddenItems = dbRow.items.filter((it: any) =>
+                        isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                    );
+                }
+            }
+
+            if (selectedCount === totalCount && preservedHiddenItems.length === 0) {
                 // Delete entire entry
                 const { error: deleteError } = await supabase
                     .from('entries')
@@ -1702,19 +1772,23 @@ export default function DataEntryTerminal() {
                 setEntryCreatedAt(null);
                 setSmartPrompt('');
             } else {
-                // Delete selected line items only — update the entry with remaining items
-                const remainingItems = items.filter((_, idx) => !selectedDeleteIndices.has(idx));
-                const newTotal = remainingItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+                // Delete selected line items only — update the entry with remaining + preserved hidden items
+                const remainingVisibleItems = items.filter((_, idx) => !selectedDeleteIndices.has(idx));
+                const combinedItems = [...remainingVisibleItems, ...preservedHiddenItems];
+                const newTotal = combinedItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
                 const { error: updateError } = await supabase
                     .from('entries')
-                    .update({ items: remainingItems, totalAmount: newTotal })
+                    .update({ items: combinedItems, totalAmount: newTotal })
                     .eq('id', currentEntryId);
 
                 if (updateError) throw new Error(updateError.message);
 
-                setSuccess(`${selectedCount} line item${selectedCount > 1 ? 's' : ''} permanently deleted. ${remainingItems.length} remaining.`);
-                setItems(remainingItems);
+                setSuccess(`${selectedCount} line item${selectedCount > 1 ? 's' : ''} permanently deleted. ${remainingVisibleItems.length} remaining.`);
+                setItems(remainingVisibleItems);
+                if (remainingVisibleItems.length === 0 && !isSharju) {
+                    setHasExistingEntry(false);
+                }
             }
 
             setSelectedDeleteIndices(new Set());
@@ -1957,10 +2031,15 @@ export default function DataEntryTerminal() {
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {(user.role === 'admin' || isBackdoor) && (
-                        <Button variant="secondary" className="text-accent-700 dark:text-accent-300 font-bold uppercase tracking-widest text-[10px] h-8 px-2.5 rounded-lg border border-accent-500/30 bg-accent-50/50 dark:bg-accent-950/30" onClick={() => navigate('/dashboard')}>
-                            Dashboard Overview
-                        </Button>
+                    {isSharju && (
+                        <BuiButton
+                            variant="primary"
+                            size="small"
+                            trailingIcon={RiArrowRightLine}
+                            onClick={() => navigate('/dashboard')}
+                        >
+                            Dashboard
+                        </BuiButton>
                     )}
                     <div className="flex items-center gap-2 bg-slate-100/70 dark:bg-slate-800/70 px-3 py-1 rounded-full border border-slate-200/80 dark:border-white/10 shadow-xs mr-1">
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -2898,7 +2977,9 @@ export default function DataEntryTerminal() {
                                                             <option value={item.consultantName} className="bg-slate-800 text-white">{item.consultantName}</option>
                                                         )}
                                                         {isLoan && branchConsultants.map(c => (
-                                                            <option key={c.id} value={c.name} className="bg-slate-800 text-white">{c.name}</option>
+                                                            <option key={c.id} value={c.name} className="bg-slate-800 text-white">
+                                                                {c.name}{isSharju && c.hidden_from_statehead ? ' (Hidden)' : ''}
+                                                            </option>
                                                         ))}
                                                     </select>
                                                 </TableCell>
@@ -3844,9 +3925,13 @@ export default function DataEntryTerminal() {
                                                         className="w-full h-8 text-xs rounded-md px-2 bg-transparent text-slate-900 dark:text-white border outline-none focus:ring-1 focus:ring-indigo-500 border-slate-200 dark:border-slate-700 disabled:opacity-50"
                                                     >
                                                         <option value="">{item.category === 'Loan' ? '— Select —' : 'N/A'}</option>
-                                                        {item.category === 'Loan' && consultants.map(c => (
-                                                            <option key={c.id} value={c.name} className="bg-slate-800 text-white">{c.name}</option>
-                                                        ))}
+                                                        {item.category === 'Loan' && consultants
+                                                            .filter(c => isSharju || !c.hidden_from_statehead)
+                                                            .map(c => (
+                                                                <option key={c.id} value={c.name} className="bg-slate-800 text-white">
+                                                                    {c.name}{isSharju && c.hidden_from_statehead ? ' (Hidden)' : ''}
+                                                                </option>
+                                                            ))}
                                                     </select>
                                                 </TableCell>
 

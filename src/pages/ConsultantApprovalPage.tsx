@@ -1,7 +1,11 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { Card, CardContent, CardHeader, CardTitle, Button } from '@/components/ui';
-import { Consultant } from '@/store/useDataStore';
+import { Consultant, useDataStore } from '@/store/useDataStore';
+import { useAuthStore, isSharjuAccount } from '@/store/useAuthStore';
+import { Button as BuiButton } from '@/components/base/buttons/button';
+import { toast } from '@/components/base/toast/toast';
+import { RiEyeLine, RiEyeOffLine } from '@remixicon/react';
 import { Loader2, Check, X, FileText, Download, Trash2, MoreHorizontal, MapPin, Phone, Mail, Building2, CreditCard, UserCircle } from 'lucide-react';
 import { triggerNotification } from '@/lib/notifications';
 import { EditConsultantDialog } from '@/components/EditConsultantDialog';
@@ -57,6 +61,9 @@ const BankIcon = ({ bankName, className }: { bankName?: string, className?: stri
 };
 
 export default function ConsultantApprovalPage() {
+    const currentUser = useAuthStore(state => state.user);
+    const isSharju = isSharjuAccount(currentUser?.email);
+    const toggleConsultantVisibility = useDataStore(state => state.toggleConsultantVisibility);
     const [pendingConsultants, setPendingConsultants] = useState<Consultant[]>([]);
     const [approvedConsultants, setApprovedConsultants] = useState<Consultant[]>([]);
     const [isLoading, setIsLoading] = useState(true);
@@ -313,7 +320,15 @@ export default function ConsultantApprovalPage() {
                                                         <UserCircle className="w-5 h-5 text-white" />
                                                     </div>
                                                     <div>
-                                                        <div className="font-semibold text-slate-900 dark:text-white text-base">{consultant.name}</div>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="font-semibold text-slate-900 dark:text-white text-base">{consultant.name}</span>
+                                                            {consultant.hidden_from_statehead && (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                                                    <RiEyeOffLine className="w-3 h-3" />
+                                                                    Hidden from State Head
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                         <div className="text-xs text-slate-500 mt-1 flex items-center gap-1.5"><span className="bg-orange-500 rounded-full p-[3px] shadow-sm"><Mail className="w-2.5 h-2.5 text-white" /></span> {consultant.email}</div>
                                                         <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5"><span className="bg-accent-700 rounded-full p-[3px] shadow-sm"><Phone className="w-2.5 h-2.5 text-white" /></span> {consultant.phone}</div>
                                                     </div>
@@ -453,7 +468,15 @@ export default function ConsultantApprovalPage() {
                                                         <UserCircle className="w-5 h-5 text-white" />
                                                     </div>
                                                     <div>
-                                                        <div className="font-semibold text-slate-900 dark:text-white text-base">{consultant.name}</div>
+                                                        <div className="flex items-center gap-2 flex-wrap">
+                                                            <span className="font-semibold text-slate-900 dark:text-white text-base">{consultant.name}</span>
+                                                            {consultant.hidden_from_statehead && (
+                                                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                                                                    <RiEyeOffLine className="w-3 h-3" />
+                                                                    Hidden from State Head
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                         <div className="text-xs text-slate-500 mt-1 flex items-center gap-1.5"><span className="bg-orange-500 rounded-full p-[3px] shadow-sm"><Mail className="w-2.5 h-2.5 text-white" /></span> {consultant.email}</div>
                                                         <div className="text-xs text-slate-500 mt-0.5 flex items-center gap-1.5"><span className="bg-accent-700 rounded-full p-[3px] shadow-sm"><Phone className="w-2.5 h-2.5 text-white" /></span> {consultant.phone}</div>
                                                     </div>
@@ -497,12 +520,43 @@ export default function ConsultantApprovalPage() {
                                                     </div>
                                                 ) : (
                                                     <>
+                                                    <div className="inline-flex items-center justify-end gap-2">
+                                                        {isSharju && (
+                                                            <BuiButton
+                                                                variant={consultant.hidden_from_statehead ? 'secondary' : 'ghost'}
+                                                                size="small"
+                                                                leadingIcon={consultant.hidden_from_statehead ? RiEyeLine : RiEyeOffLine}
+                                                                disabled={actionLoading === consultant.id}
+                                                                onClick={async () => {
+                                                                    const nextHidden = !Boolean(consultant.hidden_from_statehead);
+                                                                    setActionLoading(consultant.id);
+                                                                    const ok = await toggleConsultantVisibility(consultant.id, nextHidden);
+                                                                    setActionLoading(null);
+                                                                    if (ok) {
+                                                                        setApprovedConsultants(prev =>
+                                                                            prev.map(c => c.id === consultant.id ? { ...c, hidden_from_statehead: nextHidden } : c)
+                                                                        );
+                                                                        toast.saved(
+                                                                            nextHidden ? 'Consultant hidden' : 'Consultant unhidden',
+                                                                            {
+                                                                                description: nextHidden
+                                                                                    ? `${consultant.name} and their business are hidden from State Heads & Branch Data Entry.`
+                                                                                    : `${consultant.name} is now visible to their State Head.`,
+                                                                            }
+                                                                        );
+                                                                    }
+                                                                }}
+                                                            >
+                                                                {consultant.hidden_from_statehead ? 'Unhide' : 'Hide'}
+                                                            </BuiButton>
+                                                        )}
                                                         <button 
                                                             className="w-10 h-10 rounded-full flex items-center justify-center bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] active:scale-[0.9]"
                                                             onClick={() => setOpenMenuId(openMenuId === consultant.id ? null : consultant.id)}
                                                         >
                                                             <MoreHorizontal className="w-5 h-5" />
                                                         </button>
+                                                    </div>
                                                         {openMenuId === consultant.id && (
                                                             <>
                                                                 <div className="fixed inset-0 z-10" onClick={() => setOpenMenuId(null)} />

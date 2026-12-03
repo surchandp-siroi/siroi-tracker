@@ -63,6 +63,10 @@ export const BRANCH_ACCOUNTS: Record<string, { branchId: string; branchName: str
   'mis.mizonaga@siroiforex.com': { branchId: 'b4', branchName: 'Nagaland & Mizoram', role: 'statehead', managerName: 'Ramesh Singh' },
 };
 
+export function isSharjuAccount(email?: string | null): boolean {
+  return (email || '').toLowerCase().trim() === 'sharjuthoudam@siroiforex.com';
+}
+
 export interface UserProfile {
   id: string;
   email: string;

@@ -1,4 +1,4 @@
-import { useDataStore } from '@/store/useDataStore';
+import { useDataStore, filterEntriesForViewer } from '@/store/useDataStore';
 import { useAuthStore, BRANCH_ACCOUNTS } from '@/store/useAuthStore';
 import { Card, CardContent } from '@/components/ui';
 import { User, Mail, Clock, MapPin, Target, TrendingUp, Sparkles, ShieldCheck } from 'lucide-react';
@@ -98,7 +98,7 @@ function isAchievementWindowOpen(): boolean {
 }
 
 export default function BranchesPage() {
-  const { branches, entries } = useDataStore();
+  const { branches, entries, hiddenConsultantLookup } = useDataStore();
   const { user, activePerspective, activeManagerBranchId, activeManagerBranch } = useAuthStore();
   
   const isRealAdmin = user?.role === 'admin' || ['tomas@siroiforex.com', 'surchanddsingh@siroiforex.com', 'sharjuthoudam@siroiforex.com', 'executive@siroiforex.com'].includes(user?.email?.toLowerCase() || '');
@@ -136,11 +136,12 @@ export default function BranchesPage() {
   // Compute daily achievement per branch from today's entries
   const branchStats = useMemo(() => {
     const map: Record<string, number> = {};
-    entries.forEach(entry => {
+    const scopedEntries = filterEntriesForViewer(entries, hiddenConsultantLookup, isManager);
+    scopedEntries.forEach(entry => {
       map[entry.branchId] = (map[entry.branchId] || 0) + entry.totalAmount;
     });
     return map;
-  }, [entries]);
+  }, [entries, hiddenConsultantLookup, isManager]);
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-8 animate-in fade-in zoom-in-95 duration-500 pb-24">

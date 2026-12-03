@@ -113,6 +113,82 @@ export interface Consultant {
     associated_branch: string;
     status: string;
     created_at: string;
+    hidden_from_statehead?: boolean;
+}
+
+export interface HiddenConsultantLookup {
+  names: Set<string>;
+  emails: Set<string>;
+}
+
+export function buildHiddenConsultantLookup(consultants: Consultant[]): HiddenConsultantLookup {
+  const names = new Set<string>();
+  const emails = new Set<string>();
+  consultants.forEach((c) => {
+    if (c.hidden_from_statehead) {
+      const cleanName = (c.name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      const cleanEmail = (c.email || '').trim().toLowerCase();
+      if (cleanName) names.add(cleanName);
+      if (cleanEmail && cleanEmail !== '-') emails.add(cleanEmail);
+    }
+  });
+  return { names, emails };
+}
+
+export function isEntryItemFromHiddenConsultant(
+  item: { consultantName?: string | null; consultantEmail?: string | null },
+  lookup: HiddenConsultantLookup
+): boolean {
+  if (!lookup || (lookup.names.size === 0 && lookup.emails.size === 0)) return false;
+  const iName = (item.consultantName || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const iEmail = (item.consultantEmail || '').trim().toLowerCase();
+  if (iName && iName !== '-' && iName !== 'direct / walk-in' && iName !== 'direct walk-in' && lookup.names.has(iName)) {
+    return true;
+  }
+  if (iEmail && iEmail !== '-' && lookup.emails.has(iEmail)) {
+    return true;
+  }
+  return false;
+}
+
+export function isCustomerFromHiddenConsultant(
+  customer: { consultant_name?: string | null; consultant_email?: string | null },
+  lookup: HiddenConsultantLookup
+): boolean {
+  if (!lookup || (lookup.names.size === 0 && lookup.emails.size === 0)) return false;
+  const cName = (customer.consultant_name || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const cEmail = (customer.consultant_email || '').trim().toLowerCase();
+  if (cName && cName !== '-' && cName !== 'direct / walk-in' && cName !== 'direct walk-in' && lookup.names.has(cName)) {
+    return true;
+  }
+  if (cEmail && cEmail !== '-' && lookup.emails.has(cEmail)) {
+    return true;
+  }
+  return false;
+}
+
+export function filterEntriesForViewer(
+  entries: BranchEntry[],
+  lookup: HiddenConsultantLookup,
+  hideHiddenConsultants: boolean
+): BranchEntry[] {
+  if (!hideHiddenConsultants || (lookup.names.size === 0 && lookup.emails.size === 0)) {
+    return entries;
+  }
+  return entries.map((entry) => {
+    const isAch = !entry.recordType || entry.recordType === 'achievement';
+    if (!isAch || !Array.isArray(entry.items)) return entry;
+    const visibleItems = entry.items.filter(
+      (it) => !isEntryItemFromHiddenConsultant(it, lookup)
+    );
+    if (visibleItems.length === entry.items.length) return entry;
+    const newTotal = visibleItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+    return {
+      ...entry,
+      items: visibleItems,
+      totalAmount: newTotal,
+    };
+  });
 }
 
 const staticChannels: Channel[] = [
@@ -159,9 +235,11 @@ interface DataState {
   branchTargets: BranchTarget[];
   orgMembers: OrgMember[];
   consultants: Consultant[];
+  hiddenConsultantLookup: HiddenConsultantLookup;
   isLoading: boolean;
   initSync: (role?: string, branchId?: string | null) => Promise<void>;
   unsubscribeSync: () => void;
+  toggleConsultantVisibility: (consultantId: string, hidden: boolean) => Promise<boolean>;
   addChannel: (name: string) => void;
   deleteChannel: (id: string) => void;
   addProduct: (product: Omit<Product, 'id' | 'business'>) => void;
@@ -183,7 +261,31 @@ export const useDataStore = create<DataState>((set) => ({
   branchTargets: [],
   orgMembers: [],
   consultants: [],
+  hiddenConsultantLookup: { names: new Set(), emails: new Set() },
   isLoading: true,
+  toggleConsultantVisibility: async (consultantId: string, hidden: boolean) => {
+    try {
+      const { error } = await supabase
+        .from('consultants')
+        .update({ hidden_from_statehead: hidden })
+        .eq('id', consultantId);
+      if (error) throw error;
+
+      set((state) => {
+        const nextConsultants = state.consultants.map((c) =>
+          c.id === consultantId ? { ...c, hidden_from_statehead: hidden } : c
+        );
+        return {
+          consultants: nextConsultants,
+          hiddenConsultantLookup: buildHiddenConsultantLookup(nextConsultants),
+        };
+      });
+      return true;
+    } catch (e) {
+      console.error('Failed to toggle consultant visibility:', e);
+      return false;
+    }
+  },
   refreshOrgMembers: async () => {
     try {
       const { data: orgData } = await supabase.from('org_nodes').select('id, name, branch');
@@ -339,34 +441,46 @@ export const useDataStore = create<DataState>((set) => ({
           console.warn('Could not fetch org_nodes.', e);
       }
 
-      // Fetch approved consultants
-      try {
-          let consultantQuery = supabase.from('consultants').select('*').eq('status', 'approved');
-          if ((role === 'statehead' || role === 'manager') && branchId) {
-              const bName = staticBranches.find(b => b.id === branchId)?.name;
-              if (bName) {
-                  if (bName.includes('&')) {
-                      const parts = bName.split('&').map(p => p.trim());
-                      const orClauses = [
-                          `associated_branch.ilike.%${bName}%`,
-                          ...parts.map(p => `associated_branch.ilike.%${p}%`),
-                          ...parts.map(p => `state.ilike.%${p}%`)
-                      ];
-                      consultantQuery = consultantQuery.or(orClauses.join(','));
-                  } else {
-                      consultantQuery = consultantQuery.or(`associated_branch.ilike.%${bName}%,state.ilike.%${bName}%`);
-                  }
+      const loadAndFilterConsultants = async (): Promise<HiddenConsultantLookup> => {
+        let lookup: HiddenConsultantLookup = { names: new Set(), emails: new Set() };
+        try {
+          const { data: allApproved } = await supabase
+            .from('consultants')
+            .select('*')
+            .eq('status', 'approved');
+          if (allApproved) {
+            const typedAll = allApproved as Consultant[];
+            lookup = buildHiddenConsultantLookup(typedAll);
+
+            let visibleConsultants = typedAll;
+            if (role !== 'admin') {
+              visibleConsultants = typedAll.filter((c) => !c.hidden_from_statehead);
+              if (branchId) {
+                const bName = staticBranches.find((b) => b.id === branchId)?.name;
+                if (bName) {
+                  const parts = bName.includes('&')
+                    ? bName.split('&').map((p) => p.trim().toLowerCase())
+                    : [bName.toLowerCase()];
+                  visibleConsultants = visibleConsultants.filter((c) => {
+                    const ab = (c.associated_branch || '').toLowerCase();
+                    const st = (c.state || '').toLowerCase();
+                    return parts.some((p) => ab.includes(p) || st.includes(p));
+                  });
+                }
               }
+            }
+            set({ consultants: visibleConsultants, hiddenConsultantLookup: lookup });
           }
-          const { data: consultantData } = await consultantQuery;
-          if (consultantData) {
-              set({ consultants: consultantData as Consultant[] });
-          }
-      } catch (e) {
+        } catch (e) {
           console.warn('Could not fetch consultants.', e);
-      }
+        }
+        return lookup;
+      };
+
+      let latestHiddenLookup = await loadAndFilterConsultants();
+      const shouldHideConsultantBusiness = role !== 'admin';
       
-      const computeStats = (entries: BranchEntry[], targets: BranchTarget[]) => {
+      const computeStats = (entries: BranchEntry[], targets: BranchTarget[], lookup: HiddenConsultantLookup) => {
         // Deduplicate entries safely inside computeStats to catch any realtime insertion overlaps
         const uniqueEntriesMap = new Map<string, BranchEntry>();
         entries.forEach(e => {
@@ -377,7 +491,8 @@ export const useDataStore = create<DataState>((set) => ({
                 uniqueEntriesMap.set(key, e);
             }
         });
-        const validEntries = Array.from(uniqueEntriesMap.values());
+        const dedupedEntries = Array.from(uniqueEntriesMap.values());
+        const validEntries = filterEntriesForViewer(dedupedEntries, lookup, shouldHideConsultantBusiness);
 
         const productBusiness: Record<string, number> = {};
         const branchAchievements: Record<string, number> = {};
@@ -418,32 +533,43 @@ export const useDataStore = create<DataState>((set) => ({
         }));
       };
 
-      computeStats((initialEntries || []) as any as BranchEntry[], allTargets);
+      computeStats((initialEntries || []) as any as BranchEntry[], allTargets, latestHiddenLookup);
 
-      // Subscribe to changes
+      const refreshAllEntriesAndStats = async () => {
+        latestHiddenLookup = await loadAndFilterConsultants();
+        let refreshQuery = supabase.from('entries').select('*');
+        if ((role === 'statehead' || role === 'manager') && branchId) {
+          refreshQuery = refreshQuery.eq('branchId', branchId);
+        }
+        const { data: refreshedEntries } = await refreshQuery;
+
+        let refreshedTargets: BranchTarget[] = [];
+        try {
+          const { data: targetData } = await supabase.from('branch_targets').select('*');
+          if (targetData) refreshedTargets = targetData as BranchTarget[];
+        } catch (e) {}
+
+        if (refreshedEntries) {
+          computeStats(refreshedEntries as any as BranchEntry[], refreshedTargets, latestHiddenLookup);
+        }
+      };
+
+      // Subscribe to changes on both entries and consultants
       const channelName = `entries_changes_${Date.now()}_${Math.random().toString(36).substring(7)}`;
       globalSubscription = supabase
         .channel(channelName)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'entries' },
-          async (payload) => {
-             // For simplicity, re-fetch all if there's a change
-             let refreshQuery = supabase.from('entries').select('*');
-             if ((role === 'statehead' || role === 'manager') && branchId) {
-                 refreshQuery = refreshQuery.eq('branchId', branchId);
-             }
-             const { data: refreshedEntries } = await refreshQuery;
-             
-             let refreshedTargets: BranchTarget[] = [];
-             try {
-                 const { data: targetData } = await supabase.from('branch_targets').select('*');
-                 if (targetData) refreshedTargets = targetData as BranchTarget[];
-             } catch (e) {}
-
-             if (refreshedEntries) {
-                 computeStats(refreshedEntries as any as BranchEntry[], refreshedTargets);
-             }
+          async () => {
+            await refreshAllEntriesAndStats();
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'consultants' },
+          async () => {
+            await refreshAllEntriesAndStats();
           }
         )
         .subscribe();

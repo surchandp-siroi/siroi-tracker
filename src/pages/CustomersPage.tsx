@@ -1,19 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { Input } from '@/components/ui';
+import { Button as BuiButton } from '@/components/base/buttons/button';
 import { 
   Search, UsersRound, Phone, MapPin, User, Calendar, Mail, 
   Building, Copy, Check, ShieldCheck, Sparkles, Filter, RefreshCw, Eye, X, Landmark, Briefcase, Home, Users,
   AlertCircle, Calculator, UserCheck, FileText
 } from 'lucide-react';
-import { useAuthStore, BRANCH_ACCOUNTS } from '@/store/useAuthStore';
+import { useAuthStore, BRANCH_ACCOUNTS, isSharjuAccount } from '@/store/useAuthStore';
+import { useDataStore, isCustomerFromHiddenConsultant } from '@/store/useDataStore';
 import { EditCustomerDialog } from '@/components/EditCustomerDialog';
 import {
   ShiftCustomerBranchDialog,
   DEFAULT_BRANCH_OPTIONS,
   normalizeCustomerBranchKey,
 } from '@/components/ShiftCustomerBranchDialog';
-import { RiArrowLeftRightLine } from '@remixicon/react';
+import { RiAddLine, RiArrowLeftRightLine } from '@remixicon/react';
 import { Edit } from 'lucide-react';
 import { formatCustomerName } from '@/utils/formatCustomerName';
 
@@ -34,6 +37,8 @@ type CustomerData = {
   city: string;
   eligibility_skip_reason?: string | null;
   loan_eligibility?: any;
+  consultant_name?: string | null;
+  consultant_email?: string | null;
   [key: string]: any;
 };
 
@@ -45,6 +50,8 @@ const BRANCH_LOCATION_ALIASES: Record<string, string[]> = {
 };
 
 export default function CustomersPage() {
+  const navigate = useNavigate();
+  const hiddenConsultantLookup = useDataStore(state => state.hiddenConsultantLookup);
   const [customers, setCustomers] = useState<CustomerData[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -60,6 +67,7 @@ export default function CustomersPage() {
   const activeManagerBranch = useAuthStore(state => state.activeManagerBranch);
   
   const isRealAdmin = currentUser?.role === 'admin' || ['tomas@siroiforex.com', 'surchanddsingh@siroiforex.com', 'sharjuthoudam@siroiforex.com', 'executive@siroiforex.com'].includes(currentUser?.email?.toLowerCase() || '');
+  const isSharju = isSharjuAccount(currentUser?.email);
   const isRealManager = currentUser?.role === 'manager';
 
   const isAdmin = isRealAdmin && activePerspective === 'admin';
@@ -124,9 +132,14 @@ export default function CustomersPage() {
     setTimeout(() => setCopiedField(null), 2000);
   };
 
+  const visibleCustomers = useMemo(() => {
+    if (!isManager) return customers;
+    return customers.filter(c => !isCustomerFromHiddenConsultant(c, hiddenConsultantLookup));
+  }, [customers, isManager, hiddenConsultantLookup]);
+
   const filteredCustomers = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
-    return customers.filter(c => {
+    return visibleCustomers.filter(c => {
       if (isAdmin && branchFilter !== 'all') {
         const custBranchKey = normalizeCustomerBranchKey(c.entry_location || 'HO');
         if (custBranchKey !== branchFilter) return false;
@@ -143,7 +156,7 @@ export default function CustomersPage() {
         (c.loan_eligibility?.skip_reason?.toLowerCase() || '').includes(q)
       );
     });
-  }, [customers, searchQuery, isAdmin, branchFilter]);
+  }, [visibleCustomers, searchQuery, isAdmin, branchFilter]);
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-8 animate-in fade-in zoom-in-95 duration-500 pb-24">
@@ -174,7 +187,17 @@ export default function CustomersPage() {
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          {isSharju && isAdmin && (
+            <BuiButton
+              variant="primary"
+              size="small"
+              leadingIcon={RiAddLine}
+              onClick={() => navigate('/entry')}
+            >
+              Data Entry
+            </BuiButton>
+          )}
           <button
             onClick={fetchCustomers}
             disabled={isLoading}
@@ -200,7 +223,7 @@ export default function CustomersPage() {
               </p>
               <div className="flex items-baseline gap-3 mt-2">
                 <span className="text-4xl font-black tracking-tight font-mono text-slate-900 dark:text-white">
-                  {isLoading ? '—' : customers.length}
+                  {isLoading ? '—' : visibleCustomers.length}
                 </span>
                 <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
                   Verified Entries
