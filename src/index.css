@@ -196,3 +196,45 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   display: none;
   -webkit-appearance: none;
 }
+
+/* ---------------------------------------------------------------------------
+ * BoardUI Table primitive (components/base/table)
+ * Scoped to `.bui-table` (from styles/globals.css)
+ * --------------------------------------------------------------------------- */
+.bui-table {
+  @apply w-full border-collapse text-start;
+}
+
+.bui-table th {
+  @apply px-4 py-3 text-start align-middle text-body-medium text-text-tertiary whitespace-nowrap outline-none;
+  font-weight: 500;
+  background-color: var(--color-background-secondary-default);
+  border-top: 1px solid var(--color-separator-border);
+  border-bottom: 1px solid var(--color-separator-border);
+  transition: padding 200ms ease, font-size 200ms ease;
+}
+
+.bui-table td {
+  @apply px-4 py-3.5 align-middle text-body-medium text-text-primary outline-none;
+  transition: padding 200ms ease, font-size 200ms ease;
+}
+
+.bui-table tbody tr:not(:last-child) {
+  border-bottom: 1px solid var(--color-separator-border);
+}
+
+.bui-table tbody tr {
+  @apply transition-colors duration-150;
+}
+
+.bui-table tbody tr[data-focus-visible] {
+  @apply ring-2 ring-inset ring-border-focus-ring;
+}
+
+.bui-table.bui-table-sm th,
+.bui-table.bui-table-sm td {
+  @apply px-3 py-2 text-body-2-medium;
+}
+.bui-table.bui-table-sm th {
+  font-weight: 500;
+}

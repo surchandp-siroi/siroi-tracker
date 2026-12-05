@@ -1,54 +1,126 @@
-import { useState, useMemo } from 'react';
-import { useAuthStore } from '@/store/useAuthStore';
+import { useState, useMemo, useEffect } from 'react';
+import { Focusable } from 'react-aria-components';
 import { useDataStore } from '@/store/useDataStore';
-import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Input, Button } from '@/components/ui';
+import { Avatar } from '@/components/base/avatar/avatar';
+import { Chip } from '@/components/base/badges/chip';
+import { StatusDot } from '@/components/base/badges/status-dot';
+import { Button as BuiButton } from '@/components/base/buttons/button';
+import { IconButton } from '@/components/base/buttons/icon-button';
 import { TextField, InputBase } from '@/components/base/input/input';
+import { Pagination } from '@/components/base/pagination/pagination';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/base/segmented-control/segmented-control';
+import { Select, SelectItem } from '@/components/base/select/select';
+import {
+  Table,
+  TableHeader,
+  TableColumn,
+  TableBody,
+  TableRow,
+  TableCell,
+} from '@/components/base/table/table';
 import { toast } from '@/components/base/toast/toast';
-import { cx } from '@/utils/cx';
-import { 
-  Mail, 
-  FileSpreadsheet, 
-  Download, 
-  RefreshCw, 
-  CheckCircle2, 
-  Clock, 
-  DollarSign, 
-  Wallet, 
-  TrendingUp, 
-  ArrowDownLeft, 
-  ArrowUpRight, 
-  Search,
-  Percent,
-  Receipt,
-  Scale
-} from 'lucide-react';
-import { BranchSelect } from '@/components/BranchSelect';
+import { Tooltip, TooltipTrigger } from '@/components/base/tooltip/tooltip';
+import { StatCards, type Stat } from '@/components/application/dashboard/stat-cards';
+import { ChevronSortDown } from '@/components/foundations/icons/chevrons';
+import { ScrollFade, useScrollFade } from '@/components/foundations/scroll-fade/scroll-fade';
 import { MonthPicker } from '@/components/ui/month-picker';
 import { triggerNotification } from '@/lib/notifications';
+import { cx } from '@/utils/cx';
+import {
+  RiCheckLine,
+  RiCoinsFill,
+  RiEditLine,
+  RiFileExcel2Line,
+  RiFullscreenExitLine,
+  RiFullscreenLine,
+  RiHandCoinFill,
+  RiLineChartFill,
+  RiLoader4Line,
+  RiMailLine,
+  RiSearchLine,
+  RiTimeLine,
+  RiWallet3Fill,
+} from '@remixicon/react';
 import * as XLSX from 'xlsx';
 
 const MAX_PAYOUT_PERCENT = 50;
+const NORMAL_PAGE_SIZE = 10;
+const FULLSCREEN_PAGE_SIZE = 25;
 
-const EmailCell = ({ email }: { email: string | undefined }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  if (!email || email === '-') return <span className="text-slate-400 text-xs">-</span>;
-  
+type ViewMode = 'normal' | 'fullscreen';
+
+type SortField = 'entryDate' | 'disbursedDate' | 'consultantName' | 'customerName' | 'disbursedAmount' | 'revenue';
+type SortDirection = 'asc' | 'desc';
+type AvatarTint = 'blue' | 'lime' | 'pink' | 'neutral';
+
+const AVATAR_TINTS: AvatarTint[] = ['blue', 'lime', 'pink', 'neutral'];
+
+function initialsOf(name?: string | null): string {
+  const clean = (name || '').trim();
+  if (!clean) return '?';
+  return clean
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0))
+    .join('')
+    .toUpperCase();
+}
+
+function avatarColorOf(name?: string | null): AvatarTint {
+  const clean = (name || '').trim().toLowerCase();
+  if (!clean) return 'neutral';
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TINTS[hash % AVATAR_TINTS.length];
+}
+
+function SortChevron({ active, dir }: { active: boolean; dir: SortDirection }) {
   return (
-    <div 
-      onClick={() => setIsOpen(!isOpen)}
-      className="inline-flex items-center px-2 py-1 rounded-full bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200/60 dark:border-slate-700/50 cursor-pointer transition-all duration-300 overflow-hidden group mx-auto"
-      title={email}
-    >
-      <Mail className="w-3.5 h-3.5 text-slate-500 group-hover:text-indigo-500 transition-colors shrink-0" />
-      <div className={`transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] flex items-center ${isOpen ? 'max-w-[220px] opacity-100 ml-1.5' : 'max-w-0 opacity-0 ml-0'}`}>
-        <span className="text-xs font-medium text-slate-700 dark:text-slate-300 whitespace-nowrap">{email}</span>
-      </div>
-    </div>
+    <ChevronSortDown
+      className={cx(
+        'size-5 shrink-0 transition-[transform,color] duration-150 ease-out',
+        active && dir === 'asc' && 'rotate-180',
+        active ? 'text-text-secondary' : 'text-text-tertiary'
+      )}
+    />
   );
-};
+}
+
+function EmailActionCell({ email }: { email?: string }) {
+  if (!email || email === '-') {
+    return <span className="text-body-medium text-text-tertiary">—</span>;
+  }
+
+  const handleCopy = () => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(email).then(() => {
+        toast.success(`Copied ${email}`);
+      }).catch(() => {});
+    }
+  };
+
+  return (
+    <TooltipTrigger delay={150}>
+      <Focusable>
+        <IconButton
+          icon={RiMailLine}
+          size="small"
+          aria-label={`Copy email ${email}`}
+          onClick={handleCopy}
+        />
+      </Focusable>
+      <Tooltip size="md">{email}</Tooltip>
+    </TooltipTrigger>
+  );
+}
 
 const formatDate = (dateStr: string | undefined | null) => {
-  if (!dateStr || dateStr === '-') return '-';
+  if (!dateStr || dateStr === '-') return '—';
   const d = new Date(dateStr);
   if (isNaN(d.getTime())) return dateStr;
   const day = String(d.getDate()).padStart(2, '0');
@@ -80,19 +152,27 @@ const computePayoutMetrics = (
     netPayout: Math.round(netPayout * 100) / 100,
     grossCommission,
     netSettlement: Math.round(netSettlement * 100) / 100,
-    netRevenue: Math.round(netRevenue * 100) / 100
+    netRevenue: Math.round(netRevenue * 100) / 100,
   };
 };
 
 export default function ConsultantPayoutsPage() {
-  const { user } = useAuthStore();
   const { entries, branches, updateCommission } = useDataStore();
-  
+
   const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
   const [filterMonth, setFilterMonth] = useState(currentMonthStr);
   const [filterLocation, setFilterLocation] = useState('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'Settled' | 'Not Settled'>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  
+
+  const [viewMode, setViewMode] = useState<ViewMode>('normal');
+  const isFullscreen = viewMode === 'fullscreen';
+  const scrollFade = useScrollFade();
+
+  const [sortField, setSortField] = useState<SortField | null>(null);
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
+  const [currentPage, setCurrentPage] = useState(1);
+
   const [payoutPercentages, setPayoutPercentages] = useState<Record<string, string>>({});
   const [commissions, setCommissions] = useState<Record<string, string>>({});
   const [draftStatuses, setDraftStatuses] = useState<Record<string, 'Not Settled' | 'Settled'>>({});
@@ -100,21 +180,58 @@ export default function ConsultantPayoutsPage() {
   const [editingIds, setEditingIds] = useState<Record<string, boolean>>({});
   const [isSavingAll, setIsSavingAll] = useState(false);
 
+  // Reset pagination whenever filters or view mode change
+  useEffect(() => {
+    setCurrentPage(1);
+    scrollFade.reset();
+  }, [filterMonth, filterLocation, filterStatus, searchQuery, isFullscreen, scrollFade.reset]);
+
+  // Lock background scroll & support Escape to exit Fullscreen cleanly (without closing open popovers prematurely)
+  useEffect(() => {
+    if (!isFullscreen) return;
+
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Let any open Select listbox or MonthPicker popover close first on Escape
+      const openOverlay = document.querySelector('[role="listbox"], [role="dialog"]');
+      if (openOverlay) return;
+      setViewMode('normal');
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isFullscreen]);
+
+  const toggleSort = (field: SortField) => {
+    if (sortField === field) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDir('desc');
+    }
+    setCurrentPage(1);
+  };
+
   const handlePayoutChange = (itemId: string, rawValue: string) => {
     const cleaned = rawValue.replace(/%/g, '').trim();
     if (cleaned === '') {
-      setPayoutPercentages(prev => ({ ...prev, [itemId]: '' }));
+      setPayoutPercentages((prev) => ({ ...prev, [itemId]: '' }));
       return;
     }
-    // Allow only non-negative decimal numbers (up to 2 decimal places)
     if (!/^\d*\.?\d{0,2}$/.test(cleaned)) return;
 
     const numeric = parseFloat(cleaned);
     if (!isNaN(numeric) && numeric > MAX_PAYOUT_PERCENT) {
-      setPayoutPercentages(prev => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
+      setPayoutPercentages((prev) => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
       return;
     }
-    setPayoutPercentages(prev => ({ ...prev, [itemId]: cleaned }));
+    setPayoutPercentages((prev) => ({ ...prev, [itemId]: cleaned }));
   };
 
   const handlePayoutBlur = (itemId: string) => {
@@ -123,43 +240,55 @@ export default function ConsultantPayoutsPage() {
     const numeric = parseFloat(current);
     if (isNaN(numeric) || numeric <= 0) {
       toast.error('Payout (%) must be non-zero (greater than 0% and up to 50%).');
-      setPayoutPercentages(prev => ({ ...prev, [itemId]: '' }));
+      setPayoutPercentages((prev) => ({ ...prev, [itemId]: '' }));
       return;
     }
     if (numeric > MAX_PAYOUT_PERCENT) {
-      setPayoutPercentages(prev => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
+      setPayoutPercentages((prev) => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
     }
   };
 
-  const handleCommissionChange = (itemId: string, value: string) => {
-    setCommissions(prev => ({ ...prev, [itemId]: value }));
+  const handleCommissionChange = (itemId: string, rawValue: string) => {
+    const cleaned = rawValue.replace(/%/g, '').trim();
+    if (cleaned === '') {
+      setCommissions((prev) => ({ ...prev, [itemId]: '' }));
+      return;
+    }
+    if (!/^\d*\.?\d{0,2}$/.test(cleaned)) return;
+
+    const numeric = parseFloat(cleaned);
+    if (!isNaN(numeric) && numeric > MAX_PAYOUT_PERCENT) {
+      setCommissions((prev) => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
+      return;
+    }
+    setCommissions((prev) => ({ ...prev, [itemId]: cleaned }));
   };
 
   const handleStatusChange = (itemId: string, val: 'Not Settled' | 'Settled') => {
-    setDraftStatuses(prev => ({ ...prev, [itemId]: val }));
+    setDraftStatuses((prev) => ({ ...prev, [itemId]: val }));
   };
 
   const handleDateChange = (itemId: string, val: string) => {
-    setDraftDates(prev => ({ ...prev, [itemId]: val }));
+    setDraftDates((prev) => ({ ...prev, [itemId]: val }));
   };
 
   const filteredItems = useMemo(() => {
-    let items = entries.flatMap(entry => 
-      entry.items.map((item, itemIdx) => ({ 
-        ...item, 
+    let items = entries.flatMap((entry) =>
+      entry.items.map((item, itemIdx) => ({
+        ...item,
         _uniqueId: `${entry.id}-${itemIdx}`,
         _entryId: entry.id,
         _itemIdx: itemIdx,
-        _entryDate: entry.entryDate, 
-        _branchId: entry.branchId 
+        _entryDate: entry.entryDate,
+        _branchId: entry.branchId,
       }))
     );
-    
+
     // Only include rows where a consultant is mentioned
-    items = items.filter(item => item.consultantName?.trim() || item.consultantEmail?.trim());
+    items = items.filter((item) => item.consultantName?.trim() || item.consultantEmail?.trim());
 
     // Exclude loan items that are missing an EMI date (payout settlement requires completed EMI date)
-    items = items.filter(item => {
+    items = items.filter((item) => {
       const isLoan = item.category === 'Loan' || (!item.category && item.product);
       if (isLoan) {
         const hasEmiDate = Boolean(item.emiDate && item.emiDate.trim() !== '' && item.emiDate !== '-');
@@ -169,35 +298,85 @@ export default function ConsultantPayoutsPage() {
     });
 
     if (filterMonth) {
-      items = items.filter(item => {
+      items = items.filter((item) => {
         const dateToCheck = item.disbursedDate || item._entryDate;
         return dateToCheck?.startsWith(filterMonth);
       });
     }
 
     if (filterLocation !== 'all') {
-      const selectedBranch = branches.find(b => b.id === filterLocation || b.name === filterLocation);
+      const selectedBranch = branches.find((b) => b.id === filterLocation || b.name === filterLocation);
       const branchIdMatch = selectedBranch ? selectedBranch.id : filterLocation;
       const branchNameMatch = selectedBranch ? selectedBranch.name : filterLocation;
 
-      items = items.filter(item => 
-        item._branchId === branchIdMatch || 
-        item.branchLocation === branchNameMatch ||
-        item.branchLocation === branchIdMatch
+      items = items.filter(
+        (item) =>
+          item._branchId === branchIdMatch ||
+          item.branchLocation === branchNameMatch ||
+          item.branchLocation === branchIdMatch
       );
+    }
+
+    if (filterStatus !== 'all') {
+      items = items.filter((item) => {
+        const effectiveStatus = draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
+        return effectiveStatus === filterStatus;
+      });
     }
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
-      items = items.filter(item => 
-        (item.consultantName || '').toLowerCase().includes(q) ||
-        (item.customerName || '').toLowerCase().includes(q) ||
-        (item.consultantEmail || '').toLowerCase().includes(q)
+      items = items.filter(
+        (item) =>
+          (item.consultantName || '').toLowerCase().includes(q) ||
+          (item.customerName || '').toLowerCase().includes(q) ||
+          (item.consultantEmail || '').toLowerCase().includes(q)
       );
     }
-    
+
     return items;
-  }, [entries, filterMonth, filterLocation, searchQuery, branches]);
+  }, [entries, filterMonth, filterLocation, filterStatus, searchQuery, branches, draftStatuses]);
+
+  const sortedItems = useMemo(() => {
+    if (!sortField) return filteredItems;
+    const copy = [...filteredItems];
+    copy.sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'entryDate') {
+        cmp = String(a._entryDate || '').localeCompare(String(b._entryDate || ''));
+      } else if (sortField === 'disbursedDate') {
+        cmp = String(a.disbursedDate || '').localeCompare(String(b.disbursedDate || ''));
+      } else if (sortField === 'consultantName') {
+        cmp = String(a.consultantName || '').localeCompare(String(b.consultantName || ''));
+      } else if (sortField === 'customerName') {
+        cmp = String(a.customerName || '').localeCompare(String(b.customerName || ''));
+      } else if (sortField === 'disbursedAmount') {
+        cmp = (Number(a.disbursedAmount) || 0) - (Number(b.disbursedAmount) || 0);
+      } else if (sortField === 'revenue') {
+        const revA = computePayoutMetrics(
+          Number(a.disbursedAmount) || 0,
+          a.payoutPercentage || 0,
+          a.commissionPercentage || 0
+        ).netRevenue;
+        const revB = computePayoutMetrics(
+          Number(b.disbursedAmount) || 0,
+          b.payoutPercentage || 0,
+          b.commissionPercentage || 0
+        ).netRevenue;
+        cmp = revA - revB;
+      }
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+    return copy;
+  }, [filteredItems, sortField, sortDir]);
+
+  const effectivePageSize = isFullscreen ? FULLSCREEN_PAGE_SIZE : NORMAL_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(sortedItems.length / effectivePageSize));
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedItems = useMemo(() => {
+    const start = (safePage - 1) * effectivePageSize;
+    return sortedItems.slice(start, start + effectivePageSize);
+  }, [sortedItems, safePage, effectivePageSize]);
 
   // Aggregated Monthly KPI Overview
   const monthlyMetrics = useMemo(() => {
@@ -207,15 +386,15 @@ export default function ConsultantPayoutsPage() {
     let totalRevenue = 0;
     let settledCount = 0;
 
-    filteredItems.forEach(item => {
+    filteredItems.forEach((item) => {
       const disb = Number(item.disbursedAmount) || 0;
       totalDisbursed += disb;
 
       const pDraft = payoutPercentages[item._uniqueId];
-      const pVal = pDraft !== undefined && pDraft !== '' ? parseFloat(pDraft) : (item.payoutPercentage || 0);
+      const pVal = pDraft !== undefined && pDraft !== '' ? parseFloat(pDraft) : item.payoutPercentage || 0;
 
       const cDraft = commissions[item._uniqueId];
-      const cVal = cDraft !== undefined && cDraft !== '' ? parseFloat(cDraft) : (item.commissionPercentage || 0);
+      const cVal = cDraft !== undefined && cDraft !== '' ? parseFloat(cDraft) : item.commissionPercentage || 0;
 
       const { netPayout, netSettlement, netRevenue } = computePayoutMetrics(disb, pVal, cVal);
 
@@ -233,21 +412,29 @@ export default function ConsultantPayoutsPage() {
       totalSettlement,
       totalRevenue,
       settledCount,
-      totalCount: filteredItems.length
+      totalCount: filteredItems.length,
     };
   }, [filteredItems, payoutPercentages, commissions, draftStatuses]);
 
   // Items with pending draft edits
   const pendingSaves = useMemo(() => {
-    return filteredItems.filter(item => {
-      const isEditing = editingIds[item._uniqueId] || item.commissionPercentage === undefined || item.payoutPercentage === undefined;
+    return filteredItems.filter((item) => {
+      const isEditing =
+        editingIds[item._uniqueId] ||
+        item.commissionPercentage === undefined ||
+        item.payoutPercentage === undefined;
       const pRaw = payoutPercentages[item._uniqueId];
-      const hasValidDraftPayout = pRaw !== undefined && pRaw !== '' && parseFloat(pRaw) > 0 && parseFloat(pRaw) <= MAX_PAYOUT_PERCENT;
-      return isEditing && (
-        hasValidDraftPayout ||
-        (commissions[item._uniqueId] !== undefined && commissions[item._uniqueId] !== '') ||
-        draftStatuses[item._uniqueId] !== undefined ||
-        draftDates[item._uniqueId] !== undefined
+      const hasValidDraftPayout =
+        pRaw !== undefined &&
+        pRaw !== '' &&
+        parseFloat(pRaw) > 0 &&
+        parseFloat(pRaw) <= MAX_PAYOUT_PERCENT;
+      return (
+        isEditing &&
+        (hasValidDraftPayout ||
+          (commissions[item._uniqueId] !== undefined && commissions[item._uniqueId] !== '') ||
+          draftStatuses[item._uniqueId] !== undefined ||
+          draftDates[item._uniqueId] !== undefined)
       );
     });
   }, [filteredItems, editingIds, payoutPercentages, commissions, draftStatuses, draftDates]);
@@ -281,7 +468,7 @@ export default function ConsultantPayoutsPage() {
       settlementDate?: string;
     } = {
       settlementStatus: newStatus,
-      settlementDate: newDate
+      settlementDate: newDate,
     };
 
     if (pVal !== undefined && !isNaN(pVal)) updates.payoutPercentage = pVal;
@@ -289,14 +476,15 @@ export default function ConsultantPayoutsPage() {
 
     const success = await updateCommission(item._entryId, item._itemIdx, updates);
     if (success) {
-      setEditingIds(prev => ({ ...prev, [item._uniqueId]: false }));
+      setEditingIds((prev) => ({ ...prev, [item._uniqueId]: false }));
+      toast.success(`Saved payout record for ${item.customerName || item.consultantName || 'row'}`);
 
       if (newStatus === 'Settled' && item.settlementStatus !== 'Settled') {
         const { netSettlement } = computePayoutMetrics(item.disbursedAmount, pVal || 0, cVal || 0);
         triggerNotification('payout_settled', {
           email: item.consultantEmail,
           name: item.consultantName,
-          amount: Math.round(netSettlement)
+          amount: Math.round(netSettlement),
         });
       }
     }
@@ -314,12 +502,12 @@ export default function ConsultantPayoutsPage() {
 
   // Export 13-column reconciliation sheet matching Sharju's specification
   const handleExportExcel = () => {
-    const dataToExport = filteredItems.map(item => {
+    const dataToExport = filteredItems.map((item) => {
       const pDraft = payoutPercentages[item._uniqueId];
-      const pVal = pDraft !== undefined && pDraft !== '' ? parseFloat(pDraft) : (item.payoutPercentage || 0);
+      const pVal = pDraft !== undefined && pDraft !== '' ? parseFloat(pDraft) : item.payoutPercentage || 0;
 
       const cDraft = commissions[item._uniqueId];
-      const cVal = cDraft !== undefined && cDraft !== '' ? parseFloat(cDraft) : (item.commissionPercentage || 0);
+      const cVal = cDraft !== undefined && cDraft !== '' ? parseFloat(cDraft) : item.commissionPercentage || 0;
 
       const status = draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
       const sDate = draftDates[item._uniqueId] ?? (item.settlementDate || '-');
@@ -343,7 +531,7 @@ export default function ConsultantPayoutsPage() {
         'SETTLEMENT': cVal > 0 ? netSettlement : 0,
         'STATUS': status,
         'DATE OF SETTLEMANT': sDate,
-        'REVENUE': (pVal > 0 || cVal > 0) ? netRevenue : 0
+        'REVENUE': pVal > 0 || cVal > 0 ? netRevenue : 0,
       };
     });
 
@@ -353,299 +541,482 @@ export default function ConsultantPayoutsPage() {
     XLSX.writeFile(workbook, `Consultant_Payouts_${filterMonth || 'all'}.xlsx`);
   };
 
-  return (
-    <div className="space-y-6 animate-in fade-in duration-300 max-w-[1700px] mx-auto p-2 sm:p-4">
-      
-      {/* Top Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md p-5 rounded-3xl border border-slate-200/80 dark:border-white/10 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-indigo-600/10 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shadow-xs">
-            <DollarSign className="w-5 h-5 stroke-[2.5]" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                Consultant Payout & Settlement Ledger
-              </h1>
-              <span className="text-[10px] uppercase font-bold tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800">
-                Financial Operations
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Reconcile lender partner payouts (3% TDS basis), consultant commission payouts (2.5%), and SIROI net retained revenue.
-            </p>
-          </div>
-        </div>
+  const avatarSize = 'sm' as const;
+  const chipBoldVariant = 'bold' as const;
+  const chipSubtleVariant = 'subtle' as const;
 
-        {/* Action Button: Export */}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
+  const payoutKpiStats: Stat[] = [
+    {
+      icon: RiWallet3Fill,
+      label: 'Disbursed Volume',
+      value: formatInr(monthlyMetrics.totalDisbursed),
+      caption: 'Active Period',
+      delta: `${monthlyMetrics.totalCount} ${monthlyMetrics.totalCount === 1 ? 'File' : 'Files'}`,
+      deltaColor: 'lime',
+      tone: 'teal',
+      hint: 'Total disbursed loan volume across consultant-referred files in the selected period.',
+    },
+    {
+      icon: RiCoinsFill,
+      label: 'Lender Payout (Net)',
+      value: formatInr(monthlyMetrics.totalPayoutAmount),
+      caption: 'After 2% TDS',
+      delta: 'Bank Inflow',
+      deltaColor: 'lime',
+      tone: 'teal',
+      hint: 'Net payout received from lending partner banks after 2% TDS deduction.',
+    },
+    {
+      icon: RiHandCoinFill,
+      label: 'Consultant Settlement',
+      value: formatInr(monthlyMetrics.totalSettlement),
+      caption: 'After 2% TDS',
+      delta: `${monthlyMetrics.settledCount}/${monthlyMetrics.totalCount} Settled`,
+      deltaColor:
+        monthlyMetrics.settledCount > 0 && monthlyMetrics.settledCount === monthlyMetrics.totalCount
+          ? 'lime'
+          : 'neutral',
+      tone: 'teal',
+      hint: 'Net settlement payable to consultants after 2% TDS deduction.',
+    },
+    {
+      icon: RiLineChartFill,
+      label: 'SIROI Net Revenue',
+      value: formatInr(monthlyMetrics.totalRevenue),
+      caption: 'Payout − Settlement',
+      delta: 'Net Margin',
+      deltaColor:
+        monthlyMetrics.totalRevenue < 0
+          ? 'rose'
+          : monthlyMetrics.totalRevenue > 0
+            ? 'lime'
+            : 'neutral',
+      tone: 'teal',
+      hint: 'Retained net revenue (Lender Payout minus Consultant Settlement).',
+    },
+  ];
+
+  return (
+    <div className="w-full space-y-6">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <h1 className="text-title-1-semibold text-text-primary">
+          Consultant Payout & Settlement Ledger
+        </h1>
+
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <BuiButton
+            variant="secondary"
+            size="small"
+            leadingIcon={RiFileExcel2Line}
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 border border-slate-200 dark:border-slate-700 shadow-xs active:scale-[0.98] transition-all cursor-pointer"
             title="Export 13-column reconciliation sheet as Excel"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span>Export Excel</span>
-          </button>
+            Export Excel
+          </BuiButton>
         </div>
       </div>
 
-      {/* 4 Executive KPI Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Total Disbursed */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Disbursed Volume
-            </span>
-            <Wallet className="w-4 h-4 text-indigo-500" />
-          </div>
-          <div className="font-mono text-2xl font-black text-slate-900 dark:text-white mt-1.5">
-            {formatInr(monthlyMetrics.totalDisbursed)}
-          </div>
-          <p className="text-[10px] text-slate-400 mt-0.5">
-            {monthlyMetrics.totalCount} consultant files in period
-          </p>
-        </div>
+      {/* BoardUI KPI Stat Cards */}
+      <StatCards variant="footer" stats={payoutKpiStats} columns={4} />
 
-        {/* Total Lender Payout */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-emerald-500/20 dark:border-emerald-800/40 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-              Lender Payout (Net)
-            </span>
-            <ArrowDownLeft className="w-4 h-4 text-emerald-600" />
-          </div>
-          <div className="font-mono text-2xl font-black text-emerald-600 dark:text-emerald-400 mt-1.5">
-            {formatInr(monthlyMetrics.totalPayoutAmount)}
-          </div>
-          <p className="text-[10px] text-slate-400 mt-0.5">
-            Received from banks (after 2% TDS)
-          </p>
-        </div>
-
-        {/* Total Consultant Settlement */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-rose-500/20 dark:border-rose-800/40 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-              Consultant Settlement
-            </span>
-            <ArrowUpRight className="w-4 h-4 text-rose-600" />
-          </div>
-          <div className="font-mono text-2xl font-black text-rose-600 dark:text-rose-400 mt-1.5">
-            {formatInr(monthlyMetrics.totalSettlement)}
-          </div>
-          <p className="text-[10px] text-slate-400 mt-0.5">
-            {monthlyMetrics.settledCount} settled of {monthlyMetrics.totalCount} (after 2% TDS)
-          </p>
-        </div>
-
-        {/* Net SIROI Retained Revenue */}
-        <div className="p-4 rounded-2xl bg-gradient-to-br from-teal-500/10 via-emerald-500/5 to-transparent dark:from-teal-950/30 dark:via-emerald-900/10 dark:to-transparent border border-teal-500/30 dark:border-teal-800/40 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-black uppercase tracking-wider text-teal-700 dark:text-teal-400 flex items-center gap-1">
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span>SIROI Net Revenue</span>
-            </span>
-            <span className="text-[10px] font-mono font-bold text-teal-800 dark:text-teal-200 bg-teal-100 dark:bg-teal-900/60 px-2 py-0.5 rounded-full">
-              Margin
-            </span>
-          </div>
-          <div className="font-mono text-2xl font-black text-teal-600 dark:text-teal-400 mt-1.5">
-            {formatInr(monthlyMetrics.totalRevenue)}
-          </div>
-          <p className="text-[10px] text-slate-400 mt-0.5">
-            Payout Amount minus Settlement
-          </p>
-        </div>
-      </div>
-      
-      {/* Table Container */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl p-5 shadow-sm space-y-4">
-        
-        {/* Toolbar Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-50/70 dark:bg-slate-850/50 p-4 rounded-2xl border border-slate-200/60 dark:border-slate-800">
-          <div className="flex flex-wrap items-center gap-4">
-            {/* Filter by Month */}
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest block">
-                Disbursed Month
-              </label>
-              <MonthPicker 
-                value={filterMonth} 
-                onChange={setFilterMonth} 
-                buttonClassName="h-9 px-3 text-xs font-bold bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-800 rounded-xl"
-              />
-            </div>
-            
-            {/* Filter by Location */}
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
-                Branch Location
-              </label>
-              <BranchSelect 
-                value={filterLocation}
-                onChange={setFilterLocation}
-                branches={branches}
-                includeAllOption
-                allOptionText="All Locations"
-                valueField="name"
-                className="min-w-[170px] [&>button]:h-9 [&>button]:bg-white dark:[&>button]:bg-slate-950 [&>button]:border-slate-200 dark:[&>button]:border-slate-800 [&>button]:rounded-xl [&>button]:shadow-xs text-xs"
-              />
-            </div>
-
-            {/* Search Box */}
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-black text-slate-500 dark:text-slate-400 uppercase tracking-widest">
-                Search
-              </label>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Consultant or Customer..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-9 pl-8 pr-3 text-xs font-medium rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/20 w-44 sm:w-56"
-                />
+      {/* BoardUI Data Table Section (Expands seamlessly in-place to Fullscreen Workspace) */}
+      <div
+        className={cx(
+          'flex w-full flex-col items-center',
+          isFullscreen
+            ? 'fixed inset-0 z-100 bg-background-full p-4 sm:p-6 gap-3.5 overflow-hidden'
+            : 'gap-5'
+        )}
+      >
+        {/* Fullscreen Top Workspace Bar (Live Totals + Export + Quick Exit) */}
+        {isFullscreen && (
+          <div className="flex w-full shrink-0 flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-title-2-medium text-text-primary">
+                Consultant Payout & Settlement Ledger
+              </h2>
+              <div className="hidden xl:flex items-center gap-2">
+                <Chip variant="subtle" color="gray" className="tabular-nums">
+                  Disbursed: {formatInr(monthlyMetrics.totalDisbursed)}
+                </Chip>
+                <Chip variant="subtle" color="cyan" className="tabular-nums">
+                  Lender Payout: {formatInr(monthlyMetrics.totalPayoutAmount)}
+                </Chip>
+                <Chip variant="subtle" color="orange" className="tabular-nums">
+                  Settlement: {formatInr(monthlyMetrics.totalSettlement)}
+                </Chip>
+                <Chip
+                  variant="bold"
+                  color={
+                    monthlyMetrics.totalRevenue < 0
+                      ? 'rose'
+                      : monthlyMetrics.totalRevenue > 0
+                        ? 'lime'
+                        : 'neutral'
+                  }
+                  className="tabular-nums"
+                >
+                  Net Revenue: {formatInr(monthlyMetrics.totalRevenue)}
+                </Chip>
               </div>
             </div>
-          </div>
-            
-          {/* Batch Save Button */}
-          <div>
-            {pendingSaves.length > 0 && (
-              <button
-                type="button"
-                onClick={handleSaveAll}
-                disabled={isSavingAll}
-                className="h-9 px-4 flex items-center justify-center gap-2 font-bold text-xs uppercase tracking-wider rounded-xl bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10 transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-[0.98]"
+
+            <div className="flex items-center gap-2">
+              <BuiButton
+                variant="secondary"
+                size="small"
+                leadingIcon={RiFileExcel2Line}
+                onClick={handleExportExcel}
+                title="Export 13-column reconciliation sheet as Excel"
               >
-                {isSavingAll ? (
-                  <>
-                    <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                    <span>Saving...</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Save All Changes ({pendingSaves.length})</span>
-                  </>
-                )}
-              </button>
-            )}
+                Export Excel
+              </BuiButton>
+              <TooltipTrigger delay={150}>
+                <Focusable>
+                  <IconButton
+                    icon={RiFullscreenExitLine}
+                    size="small"
+                    aria-label="Exit fullscreen"
+                    onClick={() => setViewMode('normal')}
+                  />
+                </Focusable>
+                <Tooltip size="md">Exit fullscreen (Esc)</Tooltip>
+              </TooltipTrigger>
+            </div>
           </div>
-        </div>
+        )}
 
-        {/* 13-Column Master Payouts Table */}
-        <div className="rounded-3xl overflow-hidden border border-separator-border bg-background-full shadow-xs overflow-x-auto">
-          <Table className="w-full text-left border-collapse">
-            <TableHeader className="bg-background-secondary-default border-b border-border-table">
-              <TableRow className="text-caption-1-semibold text-text-tertiary uppercase tracking-wider">
-                <TableHead className="py-3 px-3.5 whitespace-nowrap">Entry Date</TableHead>
-                <TableHead className="py-3 px-3.5 whitespace-nowrap">Disbursed Date</TableHead>
-                <TableHead className="py-3 px-3.5 whitespace-nowrap">Consultant Name</TableHead>
-                <TableHead className="py-3 px-2 text-center whitespace-nowrap">Email</TableHead>
-                <TableHead className="py-3 px-3.5 whitespace-nowrap">Customer Name</TableHead>
-                <TableHead className="py-3 px-3 text-right whitespace-nowrap">Disbursed Amt</TableHead>
-                <TableHead className="py-3 px-2.5 text-center whitespace-nowrap">Payout (%)</TableHead>
-                <TableHead className="py-3 px-3 text-right whitespace-nowrap">Payout Amt (₹)</TableHead>
-                <TableHead className="py-3 px-2.5 text-center whitespace-nowrap">Commission (%)</TableHead>
-                <TableHead className="py-3 px-3 text-right whitespace-nowrap">Settlement (₹)</TableHead>
-                <TableHead className="py-3 px-3 text-center whitespace-nowrap">Status</TableHead>
-                <TableHead className="py-3 px-3 text-center whitespace-nowrap">Settlement Date</TableHead>
-                <TableHead className="py-3 px-3 text-right whitespace-nowrap">Revenue (₹)</TableHead>
-                <TableHead className="py-3 px-3 text-center whitespace-nowrap">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
-              {filteredItems.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={14} className="text-center py-12 text-slate-400 text-xs">
-                    <div className="flex flex-col items-center justify-center space-y-2">
-                      <div className="h-8 w-8 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center">
-                        <Clock className="w-4 h-4 text-slate-400" />
-                      </div>
-                      <p>No consultant payout records found for the selected month/location.</p>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredItems.map((item) => {
-                  const initial = (item.consultantName || '?').charAt(0).toUpperCase();
-                  const isEditing = editingIds[item._uniqueId] || item.commissionPercentage === undefined || item.payoutPercentage === undefined;
+        <section
+          className={cx(
+            'flex w-full flex-col overflow-hidden rounded-2xl border border-border-table bg-background-primary-default',
+            isFullscreen && 'min-h-0 flex-1 shadow-sm',
+            totalPages > 1 ? 'pb-3.5' : 'pb-0'
+          )}
+        >
+          {/* BoardUI Table Toolbar */}
+          <div className="flex w-full flex-col items-start gap-3 px-5 py-3.5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-col justify-center gap-0.5">
+              <p className="text-body-regular whitespace-nowrap text-text-tertiary">Total Results</p>
+              <p className="text-body-medium whitespace-nowrap text-text-primary tabular-nums">
+                {sortedItems.length.toLocaleString('en-IN')}{' '}
+                {sortedItems.length === 1 ? 'consultant record' : 'consultant records'}
+              </p>
+            </div>
 
-                  const draftPayout = payoutPercentages[item._uniqueId] !== undefined 
-                    ? payoutPercentages[item._uniqueId] 
-                    : (item.payoutPercentage !== undefined && item.payoutPercentage > 0 ? item.payoutPercentage.toString() : '');
+            <div className="-mx-5 flex w-[calc(100%+2.5rem)] items-center gap-2.5 overflow-x-auto px-5 lg:mx-0 lg:w-auto lg:flex-wrap lg:justify-end lg:overflow-visible lg:px-0">
+              {/* Month Filter */}
+              <div className="shrink-0">
+                <MonthPicker
+                  value={filterMonth}
+                  onChange={setFilterMonth}
+                  buttonClassName="h-9 px-2.5 rounded-2lg bg-background-primary-default hover:bg-background-primary-hover border border-border-button-default hover:border-border-button-hover text-body-medium text-text-primary shadow-xs"
+                />
+              </div>
 
-                  const draftComm = commissions[item._uniqueId] !== undefined 
-                    ? commissions[item._uniqueId] 
-                    : (item.commissionPercentage !== undefined ? item.commissionPercentage.toString() : '');
+              {/* Branch Filter (BoardUI Select) */}
+              <Select
+                aria-label="Filter by branch location"
+                className="shrink-0"
+                popoverClassName="min-w-44"
+                selectedKey={filterLocation}
+                onSelectionChange={(k) => setFilterLocation(String(k))}
+              >
+                <SelectItem id="all" textValue="All locations">
+                  All locations
+                </SelectItem>
+                {branches.map((b) => (
+                  <SelectItem key={b.id} id={b.name} textValue={b.name}>
+                    {b.name}
+                  </SelectItem>
+                ))}
+              </Select>
 
-                  const draftStatus = draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
+              {/* Settlement Status Filter (BoardUI Select with StatusDot) */}
+              <Select
+                aria-label="Filter by settlement status"
+                className="shrink-0"
+                popoverClassName="min-w-40"
+                selectedKey={filterStatus}
+                onSelectionChange={(k) => setFilterStatus(k as 'all' | 'Settled' | 'Not Settled')}
+              >
+                <SelectItem id="all" textValue="All statuses">
+                  All statuses
+                </SelectItem>
+                <SelectItem id="Settled" textValue="Settled">
+                  <StatusDot color="green" />
+                  Settled
+                </SelectItem>
+                <SelectItem id="Not Settled" textValue="Not Settled">
+                  <StatusDot color="yellow" />
+                  Not Settled
+                </SelectItem>
+              </Select>
+
+              {/* BoardUI Pill Search Input */}
+              <InputBase
+                aria-label="Search consultant or customer"
+                placeholder="Search..."
+                leadingIcon={RiSearchLine}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                fieldClassName="min-w-[175px] flex-1 rounded-full bg-background-secondary-default sm:w-[195px] sm:min-w-0 sm:flex-none"
+                className="text-body-medium"
+              />
+
+              {/* Batch Save All */}
+              {pendingSaves.length > 0 && (
+                <BuiButton
+                  variant="primary"
+                  size="medium"
+                  leadingIcon={isSavingAll ? RiLoader4Line : RiCheckLine}
+                  onClick={handleSaveAll}
+                  disabled={isSavingAll}
+                  className={cx('shrink-0', isSavingAll && '[&>svg:first-child]:animate-spin')}
+                >
+                  {isSavingAll ? 'Saving...' : `Save All (${pendingSaves.length})`}
+                </BuiButton>
+              )}
+            </div>
+          </div>
+
+          {/* BoardUI Accessible Table Primitive */}
+          <div className={cx('relative', isFullscreen && 'min-h-0 flex-1')}>
+            <div
+              onScroll={isFullscreen ? scrollFade.onScroll : undefined}
+              className={cx(isFullscreen && 'h-full overflow-auto')}
+            >
+              <Table
+                aria-label="Consultant Payout & Settlement Ledger"
+                size="md"
+                selectionMode="none"
+                containerClassName={cx(isFullscreen && 'overflow-visible')}
+                className={cx(
+                  'w-full min-w-[1720px] [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
+                  isFullscreen && '[&_th]:sticky [&_th]:top-0 [&_th]:z-20'
+                )}
+              >
+              <TableHeader>
+                <TableColumn id="entryDate" className="min-w-[130px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('entryDate')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                  >
+                    Entry date
+                    <SortChevron active={sortField === 'entryDate'} dir={sortDir} />
+                  </button>
+                </TableColumn>
+
+                <TableColumn id="disbursedDate" className="min-w-[144px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('disbursedDate')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                  >
+                    Disbursed date
+                    <SortChevron active={sortField === 'disbursedDate'} dir={sortDir} />
+                  </button>
+                </TableColumn>
+
+                <TableColumn id="consultant" isRowHeader className="min-w-[240px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('consultantName')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                  >
+                    Consultant
+                    <SortChevron active={sortField === 'consultantName'} dir={sortDir} />
+                  </button>
+                </TableColumn>
+
+                <TableColumn id="email" className="min-w-[84px]">
+                  Email
+                </TableColumn>
+
+                <TableColumn id="customer" className="min-w-[190px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('customerName')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                  >
+                    Customer
+                    <SortChevron active={sortField === 'customerName'} dir={sortDir} />
+                  </button>
+                </TableColumn>
+
+                <TableColumn id="disbursedAmt" className="min-w-[150px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('disbursedAmount')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                  >
+                    Disbursed amt
+                    <SortChevron active={sortField === 'disbursedAmount'} dir={sortDir} />
+                  </button>
+                </TableColumn>
+
+                <TableColumn id="payoutPct" className="min-w-[132px]">
+                  Payout (%)
+                </TableColumn>
+
+                <TableColumn id="payoutAmt" className="min-w-[136px]">
+                  Payout amt
+                </TableColumn>
+
+                <TableColumn id="commissionPct" className="min-w-[136px]">
+                  Commission (%)
+                </TableColumn>
+
+                <TableColumn id="settlementAmt" className="min-w-[132px]">
+                  Settlement
+                </TableColumn>
+
+                <TableColumn id="status" className="min-w-[168px]">
+                  Status
+                </TableColumn>
+
+                <TableColumn id="settlementDate" className="min-w-[162px]">
+                  Settlement date
+                </TableColumn>
+
+                <TableColumn id="revenue" className="min-w-[136px]">
+                  <button
+                    type="button"
+                    onClick={() => toggleSort('revenue')}
+                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                  >
+                    Revenue
+                    <SortChevron active={sortField === 'revenue'} dir={sortDir} />
+                  </button>
+                </TableColumn>
+
+                <TableColumn id="actions" className="min-w-[108px] text-end">
+                  Actions
+                </TableColumn>
+              </TableHeader>
+
+              <TableBody
+                renderEmptyState={() => (
+                  <div className="flex h-44 flex-col items-center justify-center gap-2 text-center">
+                    <span className="flex size-9 items-center justify-center rounded-full bg-background-secondary-default text-foreground-icon-tertiary">
+                      <RiTimeLine className="size-4" aria-hidden />
+                    </span>
+                    <p className="text-body-medium text-text-tertiary">
+                      No consultant payout records match your filters.
+                    </p>
+                  </div>
+                )}
+              >
+                {paginatedItems.map((item) => {
+                  const isEditing =
+                    editingIds[item._uniqueId] ||
+                    item.commissionPercentage === undefined ||
+                    item.payoutPercentage === undefined;
+
+                  const draftPayout =
+                    payoutPercentages[item._uniqueId] !== undefined
+                      ? payoutPercentages[item._uniqueId]
+                      : item.payoutPercentage !== undefined && item.payoutPercentage > 0
+                        ? item.payoutPercentage.toString()
+                        : '';
+
+                  const draftComm =
+                    commissions[item._uniqueId] !== undefined
+                      ? commissions[item._uniqueId]
+                      : item.commissionPercentage !== undefined
+                        ? item.commissionPercentage.toString()
+                        : '';
+
+                  const draftStatus =
+                    draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
                   const draftDate = draftDates[item._uniqueId] ?? (item.settlementDate || '');
 
-                  const rawPVal = draftPayout !== '' ? parseFloat(draftPayout) : (item.payoutPercentage || 0);
-                  const pVal = !isNaN(rawPVal) && rawPVal > 0 ? Math.min(MAX_PAYOUT_PERCENT, rawPVal) : 0;
+                  const rawPVal =
+                    draftPayout !== '' ? parseFloat(draftPayout) : item.payoutPercentage || 0;
+                  const pVal =
+                    !isNaN(rawPVal) && rawPVal > 0 ? Math.min(MAX_PAYOUT_PERCENT, rawPVal) : 0;
                   const isDraftPayoutInvalid =
                     draftPayout !== '' &&
                     draftPayout !== '0.' &&
                     (isNaN(rawPVal) || rawPVal <= 0 || rawPVal > MAX_PAYOUT_PERCENT);
-                  const cVal = draftComm !== '' ? parseFloat(draftComm) : (item.commissionPercentage || 0);
+
+                  const rawCVal =
+                    draftComm !== '' ? parseFloat(draftComm) : item.commissionPercentage || 0;
+                  const cVal = !isNaN(rawCVal) && rawCVal > 0 ? rawCVal : 0;
                   const disb = Number(item.disbursedAmount) || 0;
 
-                  const { netPayout, netSettlement, netRevenue } = computePayoutMetrics(disb, pVal, cVal);
+                  const { netPayout, netSettlement, netRevenue } = computePayoutMetrics(
+                    disb,
+                    pVal,
+                    cVal
+                  );
+
+                  const branchName =
+                    branches.find((b) => b.id === item._branchId)?.name ||
+                    item.branchLocation ||
+                    'Guwahati';
 
                   return (
-                    <TableRow key={item._uniqueId} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors">
+                    <TableRow
+                      key={item._uniqueId}
+                      id={item._uniqueId}
+                      className="hover:bg-background-secondary-default/60"
+                    >
                       {/* 1. Entry Date */}
-                      <TableCell className="py-3 px-3.5 font-mono text-slate-500 whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap tabular-nums text-text-secondary">
                         {formatDate(item._entryDate)}
                       </TableCell>
 
                       {/* 2. Disbursed Date */}
-                      <TableCell className="py-3 px-3.5 font-mono text-slate-500 whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap tabular-nums text-text-secondary">
                         {formatDate(item.disbursedDate)}
                       </TableCell>
 
-                      {/* 3. Consultant Name */}
-                      <TableCell className="py-3 px-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          <div className="h-7 w-7 rounded-lg bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center font-bold text-xs shrink-0">
-                            {initial}
-                          </div>
-                          <div>
-                            <span className="font-semibold text-slate-900 dark:text-white block leading-tight">
+                      {/* 3. Consultant Name + BoardUI Avatar */}
+                      <TableCell>
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Avatar
+                            size={avatarSize}
+                            color={avatarColorOf(item.consultantName)}
+                            initials={initialsOf(item.consultantName)}
+                          />
+                          <div className="min-w-0">
+                            <p className="truncate text-body-medium text-text-primary">
                               {item.consultantName || 'Unknown'}
-                            </span>
-                            <span className="text-[10px] text-slate-400 font-medium leading-tight">
-                              {branches.find(b => b.id === item._branchId)?.name || item.branchLocation || 'Guwahati'}
-                            </span>
+                            </p>
+                            <p className="truncate text-caption-1-medium text-text-tertiary">
+                              {branchName}
+                            </p>
                           </div>
                         </div>
                       </TableCell>
 
-                      {/* 4. Consultant Email */}
-                      <TableCell className="py-3 px-2 text-center">
-                        <EmailCell email={item.consultantEmail} />
+                      {/* 4. Email */}
+                      <TableCell>
+                        <EmailActionCell email={item.consultantEmail} />
                       </TableCell>
 
                       {/* 5. Customer Name */}
-                      <TableCell className="py-3 px-3.5 text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap">
-                        {item.customerName || '-'}
-                      </TableCell>
-
-                      {/* 6. Disbursed Amount */}
-                      <TableCell className="py-3 px-3 text-right font-mono font-bold whitespace-nowrap">
-                        <span className="text-slate-900 dark:text-white">
-                          {formatInr(disb)}
+                      <TableCell className="whitespace-nowrap">
+                        <span className="text-body-medium text-text-primary">
+                          {item.customerName || '—'}
                         </span>
                       </TableCell>
 
+                      {/* 6. Disbursed Amount (BoardUI Price Chip) */}
+                      <TableCell className="whitespace-nowrap">
+                        <Chip
+                          variant={chipSubtleVariant}
+                          color={disb > 0 ? 'gray' : 'soft'}
+                          className="tabular-nums"
+                        >
+                          {formatInr(disb)}
+                        </Chip>
+                      </TableCell>
+
                       {/* 7. Payout (%) Direct Input (> 0% up to 50%) */}
-                      <TableCell className="py-3 px-2.5 text-center">
+                      <TableCell>
                         {isEditing ? (
                           <TextField
                             size="small"
@@ -653,15 +1024,16 @@ export default function ConsultantPayoutsPage() {
                             onChange={(val) => handlePayoutChange(item._uniqueId, val)}
                             isInvalid={isDraftPayoutInvalid}
                             aria-label={`Payout percentage for ${item.customerName || 'customer'}`}
-                            className="w-22 mx-auto"
+                            className="w-[96px]"
                           >
                             <InputBase
                               inputMode="decimal"
                               placeholder="0.1–50"
                               onBlur={() => handlePayoutBlur(item._uniqueId)}
+                              onKeyDown={(e) => e.stopPropagation()}
                               className={cx(
-                                "text-caption-1-semibold tabular-nums text-end pe-0.5 ps-0.5",
-                                isDraftPayoutInvalid && "text-text-error-primary"
+                                'text-body-2-medium tabular-nums text-end pe-0.5 ps-0.5',
+                                isDraftPayoutInvalid && 'text-text-error-primary'
                               )}
                               trailingAddon={
                                 <span className="text-caption-1-semibold text-text-tertiary select-none pointer-events-none">
@@ -670,129 +1042,218 @@ export default function ConsultantPayoutsPage() {
                               }
                             />
                           </TextField>
+                        ) : item.payoutPercentage !== undefined && item.payoutPercentage > 0 ? (
+                          <Chip variant={chipBoldVariant} color="purple" className="tabular-nums">
+                            {item.payoutPercentage}%
+                          </Chip>
                         ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-background-secondary-default text-caption-1-semibold tabular-nums text-text-primary">
-                            {item.payoutPercentage !== undefined && item.payoutPercentage > 0 ? `${item.payoutPercentage}%` : '—'}
-                          </span>
+                          <span className="text-text-tertiary">—</span>
                         )}
                       </TableCell>
 
-                      {/* 8. Payout Amount (₹) (Lender Payout - 2% TDS) */}
-                      <TableCell className="py-3 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                        {pVal > 0 && disb > 0 ? formatInr(netPayout) : '—'}
+                      {/* 8. Payout Amount (₹) */}
+                      <TableCell className="whitespace-nowrap">
+                        {pVal > 0 && disb > 0 ? (
+                          <Chip variant={chipBoldVariant} color="cyan" className="tabular-nums">
+                            {formatInr(netPayout)}
+                          </Chip>
+                        ) : (
+                          <span className="text-text-tertiary">—</span>
+                        )}
                       </TableCell>
 
                       {/* 9. Commission (%) */}
-                      <TableCell className="py-3 px-2.5 text-center">
+                      <TableCell>
                         {isEditing ? (
-                          <Input
-                            type="number"
-                            min="0.1"
-                            max="10"
-                            step="0.1"
+                          <TextField
+                            size="small"
                             value={draftComm}
-                            onChange={(e) => handleCommissionChange(item._uniqueId, e.target.value)}
-                            className="w-16 text-center font-bold text-xs h-8 bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 px-2 mx-auto"
-                            placeholder="0.0"
-                          />
+                            onChange={(val) => handleCommissionChange(item._uniqueId, val)}
+                            aria-label={`Commission percentage for ${item.customerName || 'customer'}`}
+                            className="w-[92px]"
+                          >
+                            <InputBase
+                              inputMode="decimal"
+                              placeholder="0.0"
+                              onKeyDown={(e) => e.stopPropagation()}
+                              className="text-body-2-medium tabular-nums text-end pe-0.5 ps-0.5"
+                              trailingAddon={
+                                <span className="text-caption-1-semibold text-text-tertiary select-none pointer-events-none">
+                                  %
+                                </span>
+                              }
+                            />
+                          </TextField>
+                        ) : item.commissionPercentage !== undefined &&
+                          item.commissionPercentage > 0 ? (
+                          <Chip variant={chipBoldVariant} color="blue" className="tabular-nums">
+                            {item.commissionPercentage}%
+                          </Chip>
                         ) : (
-                          <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
-                            {item.commissionPercentage !== undefined ? `${item.commissionPercentage}%` : '—'}
-                          </span>
+                          <span className="text-text-tertiary">—</span>
                         )}
                       </TableCell>
 
-                      {/* 10. Settlement (₹) (Consultant Payout - 2% TDS) */}
-                      <TableCell className="py-3 px-3 text-right font-mono font-bold text-slate-900 dark:text-white whitespace-nowrap">
-                        {cVal > 0 && disb > 0 ? formatInr(netSettlement) : '—'}
+                      {/* 10. Settlement (₹) */}
+                      <TableCell className="whitespace-nowrap">
+                        {cVal > 0 && disb > 0 ? (
+                          <Chip variant={chipSubtleVariant} color="orange" className="tabular-nums">
+                            {formatInr(netSettlement)}
+                          </Chip>
+                        ) : (
+                          <span className="text-text-tertiary">—</span>
+                        )}
                       </TableCell>
 
-                      {/* 11. Status */}
-                      <TableCell className="py-3 px-3 text-center whitespace-nowrap">
+                      {/* 11. Status (BoardUI Select with StatusDot / Status Chip) */}
+                      <TableCell className="whitespace-nowrap">
                         {isEditing ? (
-                          <select
-                            value={draftStatus}
-                            onChange={(e) => handleStatusChange(item._uniqueId, e.target.value as 'Not Settled' | 'Settled')}
-                            className={`h-8 rounded-lg px-2 text-xs font-bold border outline-none focus:ring-2 focus:ring-indigo-500 mx-auto ${
-                              draftStatus === 'Settled' 
-                                ? 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-400' 
-                                : 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/40 dark:text-rose-400'
-                            }`}
+                          <Select
+                            aria-label={`Settlement status for ${item.customerName || 'customer'}`}
+                            size="md"
+                            selectedKey={draftStatus}
+                            onSelectionChange={(k) =>
+                              handleStatusChange(item._uniqueId, k as 'Not Settled' | 'Settled')
+                            }
+                            className="w-[144px]"
                           >
-                            <option value="Not Settled">Not Settled</option>
-                            <option value="Settled">Settled</option>
-                          </select>
+                            <SelectItem id="Not Settled" textValue="Not Settled">
+                              <StatusDot color="yellow" />
+                              Not Settled
+                            </SelectItem>
+                            <SelectItem id="Settled" textValue="Settled">
+                              <StatusDot color="green" />
+                              Settled
+                            </SelectItem>
+                          </Select>
                         ) : (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            item.settlementStatus === 'Settled' 
-                              ? 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border border-emerald-300/60 dark:border-emerald-800' 
-                              : 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-400 border border-rose-300/60 dark:border-rose-800'
-                          }`}>
+                          <Chip
+                            variant={chipBoldVariant}
+                            color={item.settlementStatus === 'Settled' ? 'lime' : 'rose'}
+                          >
                             {item.settlementStatus || 'Not Settled'}
-                          </span>
+                          </Chip>
                         )}
                       </TableCell>
 
                       {/* 12. Date of Settlement */}
-                      <TableCell className="py-3 px-3 text-center whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap">
                         {isEditing && draftStatus === 'Settled' ? (
-                          <Input
-                            type="date"
+                          <TextField
+                            size="small"
                             value={draftDate}
-                            onChange={(e) => handleDateChange(item._uniqueId, e.target.value)}
-                            className="w-32 h-8 text-xs font-medium bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 px-2 mx-auto"
-                          />
-                        ) : (
-                          <span className="text-slate-500 font-mono text-xs">
-                            {item.settlementStatus === 'Settled' ? formatDate(item.settlementDate) : '—'}
+                            onChange={(val) => handleDateChange(item._uniqueId, val)}
+                            aria-label={`Settlement date for ${item.customerName || 'customer'}`}
+                            className="w-[138px]"
+                          >
+                            <InputBase
+                              type="date"
+                              onKeyDown={(e) => e.stopPropagation()}
+                              className="text-caption-1-semibold tabular-nums"
+                            />
+                          </TextField>
+                        ) : item.settlementStatus === 'Settled' ? (
+                          <span className="text-body-medium tabular-nums text-text-secondary">
+                            {formatDate(item.settlementDate)}
                           </span>
+                        ) : (
+                          <span className="text-text-tertiary">—</span>
                         )}
                       </TableCell>
 
-                      {/* 13. Revenue (₹) (Payout Amount - Settlement) */}
-                      <TableCell className="py-3 px-3 text-right whitespace-nowrap">
+                      {/* 13. Revenue (₹) */}
+                      <TableCell className="whitespace-nowrap">
                         {(pVal > 0 || cVal > 0) && disb > 0 ? (
-                          <span className={`font-mono font-extrabold text-xs px-2 py-0.5 rounded ${
-                            netRevenue > 0 
-                              ? 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/40' 
-                              : netRevenue < 0 
-                              ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40' 
-                              : 'text-slate-600 dark:text-slate-400'
-                          }`}>
+                          <Chip
+                            variant={chipBoldVariant}
+                            color={
+                              netRevenue > 0 ? 'lime' : netRevenue < 0 ? 'rose' : 'neutral'
+                            }
+                            className="tabular-nums"
+                          >
                             {formatInr(netRevenue)}
-                          </span>
+                          </Chip>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-text-tertiary">—</span>
                         )}
                       </TableCell>
 
-                      {/* 14. Action Button */}
-                      <TableCell className="py-3 px-3 text-center whitespace-nowrap">
-                        {isEditing ? (
-                          <button
-                            type="button"
-                            onClick={() => handleSaveItem(item)}
-                            className="h-7 px-3 text-xs font-bold rounded-lg bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10 active:scale-[0.98] transition-all cursor-pointer"
-                          >
-                            Save
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setEditingIds(prev => ({ ...prev, [item._uniqueId]: true }))}
-                            className="h-7 px-2.5 text-xs font-bold rounded-lg text-accent-600 hover:bg-background-secondary-hover dark:text-accent-400 active:scale-[0.98] transition-all cursor-pointer"
-                          >
-                            Edit
-                          </button>
-                        )}
+                      {/* 14. Actions */}
+                      <TableCell className="whitespace-nowrap text-end">
+                        <div className="flex items-center justify-end gap-2">
+                          {isEditing ? (
+                            <BuiButton
+                              variant="primary"
+                              size="small"
+                              leadingIcon={RiCheckLine}
+                              onClick={() => handleSaveItem(item)}
+                            >
+                              Save
+                            </BuiButton>
+                          ) : (
+                            <TooltipTrigger delay={200}>
+                              <Focusable>
+                                <IconButton
+                                  icon={RiEditLine}
+                                  size="small"
+                                  aria-label={`Edit payout record for ${item.customerName || 'customer'}`}
+                                  onClick={() =>
+                                    setEditingIds((prev) => ({ ...prev, [item._uniqueId]: true }))
+                                  }
+                                />
+                              </Focusable>
+                              <Tooltip size="md">Edit row</Tooltip>
+                            </TooltipTrigger>
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </div>
+                })}
+              </TableBody>
+            </Table>
+            </div>
+            {isFullscreen && (
+              <ScrollFade
+                progress={scrollFade.progress}
+                surfaceClassName="from-background-primary-default"
+                className="top-[45px] z-10"
+              />
+            )}
+          </div>
+
+          {/* BoardUI Pagination Footer */}
+          {totalPages > 1 && (
+            <div className="shrink-0 border-t border-separator-border px-5 pt-3.5">
+              <Pagination
+                page={safePage}
+                totalPages={totalPages}
+                onChange={(page) => setCurrentPage(page)}
+              />
+            </div>
+          )}
+        </section>
+
+        {/* BoardUI View Mode Toggle (Normal default / Fullscreen) */}
+        <SegmentedControl
+          aria-label="Table view mode"
+          className="shrink-0"
+          selectedKeys={new Set([viewMode])}
+          onSelectionChange={(keys) => {
+            const next = [...keys][0];
+            if (next === 'normal' || next === 'fullscreen') {
+              setViewMode(next);
+            }
+          }}
+        >
+          <SegmentedControlItem id="normal">Normal</SegmentedControlItem>
+          <SegmentedControlItem id="fullscreen">
+            <span className="inline-flex items-center gap-1.5">
+              <RiFullscreenLine className="size-4" aria-hidden />
+              Fullscreen
+            </span>
+          </SegmentedControlItem>
+        </SegmentedControl>
       </div>
     </div>
   );

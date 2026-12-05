@@ -1,2 +1,0 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./web-Z07IYWX4.js","./main-3SGQ3tUX.js","./main-DgQz7_LV.css"])))=>i.map(i=>d[i]);
-import{r as t,_ as r}from"./main-3SGQ3tUX.js";var i;(function(e){e.Canceled="CANCELED",e.PhoneNumberHintFailed="PHONE_NUMBER_HINT_FAILED",e.RetrieveFailed="RETRIEVE_FAILED",e.Timeout="TIMEOUT",e.UserDenied="USER_DENIED"})(i||(i={}));const _=t("AndroidSmsRetriever",{web:()=>r(()=>import("./web-Z07IYWX4.js"),__vite__mapDeps([0,1,2]),import.meta.url).then(e=>new e.AndroidSmsRetrieverWeb)});export{_ as AndroidSmsRetriever,i as ErrorCode};
