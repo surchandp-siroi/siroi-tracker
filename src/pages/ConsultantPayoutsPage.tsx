@@ -2,6 +2,9 @@ import { useState, useMemo } from 'react';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useDataStore } from '@/store/useDataStore';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Input, Button } from '@/components/ui';
+import { TextField, InputBase } from '@/components/base/input/input';
+import { toast } from '@/components/base/toast/toast';
+import { cx } from '@/utils/cx';
 import { 
   Mail, 
   FileSpreadsheet, 
@@ -24,9 +27,7 @@ import { MonthPicker } from '@/components/ui/month-picker';
 import { triggerNotification } from '@/lib/notifications';
 import * as XLSX from 'xlsx';
 
-const PAYOUT_PRESETS = [
-  0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0, 4.5, 5.0
-];
+const MAX_PAYOUT_PERCENT = 50;
 
 const EmailCell = ({ email }: { email: string | undefined }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -99,8 +100,35 @@ export default function ConsultantPayoutsPage() {
   const [editingIds, setEditingIds] = useState<Record<string, boolean>>({});
   const [isSavingAll, setIsSavingAll] = useState(false);
 
-  const handlePayoutChange = (itemId: string, value: string) => {
-    setPayoutPercentages(prev => ({ ...prev, [itemId]: value }));
+  const handlePayoutChange = (itemId: string, rawValue: string) => {
+    const cleaned = rawValue.replace(/%/g, '').trim();
+    if (cleaned === '') {
+      setPayoutPercentages(prev => ({ ...prev, [itemId]: '' }));
+      return;
+    }
+    // Allow only non-negative decimal numbers (up to 2 decimal places)
+    if (!/^\d*\.?\d{0,2}$/.test(cleaned)) return;
+
+    const numeric = parseFloat(cleaned);
+    if (!isNaN(numeric) && numeric > MAX_PAYOUT_PERCENT) {
+      setPayoutPercentages(prev => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
+      return;
+    }
+    setPayoutPercentages(prev => ({ ...prev, [itemId]: cleaned }));
+  };
+
+  const handlePayoutBlur = (itemId: string) => {
+    const current = payoutPercentages[itemId];
+    if (current === undefined || current === '') return;
+    const numeric = parseFloat(current);
+    if (isNaN(numeric) || numeric <= 0) {
+      toast.error('Payout (%) must be non-zero (greater than 0% and up to 50%).');
+      setPayoutPercentages(prev => ({ ...prev, [itemId]: '' }));
+      return;
+    }
+    if (numeric > MAX_PAYOUT_PERCENT) {
+      setPayoutPercentages(prev => ({ ...prev, [itemId]: String(MAX_PAYOUT_PERCENT) }));
+    }
   };
 
   const handleCommissionChange = (itemId: string, value: string) => {
@@ -213,8 +241,10 @@ export default function ConsultantPayoutsPage() {
   const pendingSaves = useMemo(() => {
     return filteredItems.filter(item => {
       const isEditing = editingIds[item._uniqueId] || item.commissionPercentage === undefined || item.payoutPercentage === undefined;
+      const pRaw = payoutPercentages[item._uniqueId];
+      const hasValidDraftPayout = pRaw !== undefined && pRaw !== '' && parseFloat(pRaw) > 0 && parseFloat(pRaw) <= MAX_PAYOUT_PERCENT;
       return isEditing && (
-        (payoutPercentages[item._uniqueId] !== undefined && payoutPercentages[item._uniqueId] !== '') ||
+        hasValidDraftPayout ||
         (commissions[item._uniqueId] !== undefined && commissions[item._uniqueId] !== '') ||
         draftStatuses[item._uniqueId] !== undefined ||
         draftDates[item._uniqueId] !== undefined
@@ -225,7 +255,18 @@ export default function ConsultantPayoutsPage() {
   // Single Item Save Handler
   const handleSaveItem = async (item: any) => {
     const pStr = payoutPercentages[item._uniqueId];
+    if (pStr !== undefined && pStr !== '') {
+      const parsedP = parseFloat(pStr);
+      if (isNaN(parsedP) || parsedP <= 0 || parsedP > MAX_PAYOUT_PERCENT) {
+        toast.error('Payout (%) must be greater than 0% and at most 50%.');
+        return false;
+      }
+    }
     const pVal = pStr !== undefined && pStr !== '' ? parseFloat(pStr) : item.payoutPercentage;
+    if (pVal !== undefined && (pVal <= 0 || pVal > MAX_PAYOUT_PERCENT)) {
+      toast.error('Payout (%) must be greater than 0% and at most 50%.');
+      return false;
+    }
 
     const cStr = commissions[item._uniqueId];
     const cVal = cStr !== undefined && cStr !== '' ? parseFloat(cStr) : item.commissionPercentage;
@@ -537,7 +578,7 @@ export default function ConsultantPayoutsPage() {
 
                   const draftPayout = payoutPercentages[item._uniqueId] !== undefined 
                     ? payoutPercentages[item._uniqueId] 
-                    : (item.payoutPercentage !== undefined ? item.payoutPercentage.toString() : '');
+                    : (item.payoutPercentage !== undefined && item.payoutPercentage > 0 ? item.payoutPercentage.toString() : '');
 
                   const draftComm = commissions[item._uniqueId] !== undefined 
                     ? commissions[item._uniqueId] 
@@ -546,7 +587,12 @@ export default function ConsultantPayoutsPage() {
                   const draftStatus = draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
                   const draftDate = draftDates[item._uniqueId] ?? (item.settlementDate || '');
 
-                  const pVal = draftPayout !== '' ? parseFloat(draftPayout) : (item.payoutPercentage || 0);
+                  const rawPVal = draftPayout !== '' ? parseFloat(draftPayout) : (item.payoutPercentage || 0);
+                  const pVal = !isNaN(rawPVal) && rawPVal > 0 ? Math.min(MAX_PAYOUT_PERCENT, rawPVal) : 0;
+                  const isDraftPayoutInvalid =
+                    draftPayout !== '' &&
+                    draftPayout !== '0.' &&
+                    (isNaN(rawPVal) || rawPVal <= 0 || rawPVal > MAX_PAYOUT_PERCENT);
                   const cVal = draftComm !== '' ? parseFloat(draftComm) : (item.commissionPercentage || 0);
                   const disb = Number(item.disbursedAmount) || 0;
 
@@ -598,27 +644,35 @@ export default function ConsultantPayoutsPage() {
                         </span>
                       </TableCell>
 
-                      {/* 7. Payout (%) with Dropdown */}
+                      {/* 7. Payout (%) Direct Input (> 0% up to 50%) */}
                       <TableCell className="py-3 px-2.5 text-center">
                         {isEditing ? (
-                          <select
+                          <TextField
+                            size="small"
                             value={draftPayout}
-                            onChange={(e) => handlePayoutChange(item._uniqueId, e.target.value)}
-                            className="h-8 text-xs font-bold rounded-lg px-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-indigo-500 mx-auto"
+                            onChange={(val) => handlePayoutChange(item._uniqueId, val)}
+                            isInvalid={isDraftPayoutInvalid}
+                            aria-label={`Payout percentage for ${item.customerName || 'customer'}`}
+                            className="w-22 mx-auto"
                           >
-                            <option value="">Select %</option>
-                            {PAYOUT_PRESETS.map((pct) => (
-                              <option key={pct} value={pct}>
-                                {pct}%
-                              </option>
-                            ))}
-                            {draftPayout && !PAYOUT_PRESETS.includes(parseFloat(draftPayout)) && (
-                              <option value={draftPayout}>{draftPayout}%</option>
-                            )}
-                          </select>
+                            <InputBase
+                              inputMode="decimal"
+                              placeholder="0.1–50"
+                              onBlur={() => handlePayoutBlur(item._uniqueId)}
+                              className={cx(
+                                "text-caption-1-semibold tabular-nums text-end pe-0.5 ps-0.5",
+                                isDraftPayoutInvalid && "text-text-error-primary"
+                              )}
+                              trailingAddon={
+                                <span className="text-caption-1-semibold text-text-tertiary select-none pointer-events-none">
+                                  %
+                                </span>
+                              }
+                            />
+                          </TextField>
                         ) : (
-                          <span className="font-mono font-bold text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
-                            {item.payoutPercentage !== undefined ? `${item.payoutPercentage}%` : '—'}
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-background-secondary-default text-caption-1-semibold tabular-nums text-text-primary">
+                            {item.payoutPercentage !== undefined && item.payoutPercentage > 0 ? `${item.payoutPercentage}%` : '—'}
                           </span>
                         )}
                       </TableCell>

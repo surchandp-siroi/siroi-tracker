@@ -884,29 +884,32 @@ export default function DashboardOverview() {
       const edIsNewFY = edMonth >= 3;
       const edFyStart = edIsNewFY ? edYear : edYear - 1;
 
+      const sd = new Date(selectedDate);
       let includeAch = false;
       if (granularTimeframe === 'MTD') {
-        includeAch = (edMonth === selectedMonth && edYear === selectedYear);
+        includeAch = (edMonth === selectedMonth && edYear === selectedYear && ed <= sd);
       } else if (granularTimeframe === 'YTD') {
-        const sd = new Date(selectedDate);
         includeAch = (edFyStart === fyStart && ed <= sd);
       }
       if (!includeAch) return;
 
       entry.items.forEach(item => {
         const pName = (item.product || '').trim();
+        const cat = (item.category || '').trim().toLowerCase();
+        const fStatus = (item.fileStatus || '').trim().toLowerCase();
+        const isRejected = fStatus === 'rejected' || fStatus === 'customer reject';
 
         let amt = 0;
-        if (item.category === 'Loan') {
+        if (cat === 'loan' || cat === 'loans') {
           amt = Number(item.disbursedAmount) || 0;
-        } else if (item.category === 'Insurance') {
-          amt = item.fileStatus === 'Issued' ? (Number(item.amount) || 0) : 0;
-        } else if (item.category === 'Investments' || item.category === 'Consultancy') {
-          amt = Number(item.amount) || 0;
-        } else if (item.category === 'Forex') {
+        } else if (cat === 'insurance') {
+          amt = fStatus === 'issued' || fStatus === 'policy issued' ? (Number(item.amount) || 0) : 0;
+        } else if (cat === 'investments' || cat === 'investment' || cat === 'consultancy' || cat === 'consulting') {
+          amt = isRejected ? 0 : (Number(item.amount) || 0);
+        } else if (cat === 'forex') {
           amt = Number(item.disbursedAmount) || 0;
         } else {
-          amt = Number(item.disbursedAmount) || Number(item.amount) || 0;
+          amt = Number(item.disbursedAmount) || (isRejected ? 0 : Number(item.amount)) || 0;
         }
 
         if (amt <= 0) return;

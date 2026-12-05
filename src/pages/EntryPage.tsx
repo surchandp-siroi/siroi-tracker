@@ -8,7 +8,7 @@ import { Button, Card, CardContent, CardHeader, Input, Table, TableBody, TableCe
 import { Button as BuiButton } from '@/components/base/buttons/button';
 import { RiArrowRightLine } from '@remixicon/react';
 import { UploadCloud, FileSpreadsheet, Loader2, Save, LogOut, CheckCircle2, Trash2, IndianRupee, Layers, Tag, Network, AlertTriangle, X, AlertCircle, Download, Calendar, ChevronDown, Search, Filter, Check, Plus, ArrowRight, Lock, Clock, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
-import { useDataStore, EntryItem, isEntryItemFromHiddenConsultant, isCustomerFromHiddenConsultant } from '@/store/useDataStore';
+import { useDataStore, EntryItem, isEntryItemFromHiddenConsultant, isCustomerFromHiddenConsultant, normalizeEntryCategory } from '@/store/useDataStore';
 import * as XLSX from 'xlsx';
 import { NumericFormat } from 'react-number-format';
 import { ThemeSelect, SelectOption } from '../components/ThemeSelect';
@@ -25,6 +25,7 @@ const normalizeItem = (it: any): EntryItem => {
     if (!it) return it;
     return {
         ...it,
+        category: normalizeEntryCategory(it.category, it.product),
         phoneNumber: it.phoneNumber != null ? String(it.phoneNumber) : '',
         trackingNumber: it.trackingNumber != null ? String(it.trackingNumber) : '',
         customerName: it.customerName != null ? String(it.customerName) : '',

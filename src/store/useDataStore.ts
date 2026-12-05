@@ -167,6 +167,25 @@ export function isCustomerFromHiddenConsultant(
   return false;
 }
 
+export function normalizeEntryCategory(
+  category?: string | null,
+  product?: string | null
+): 'Loan' | 'Insurance' | 'Forex' | 'Consultancy' | 'Investments' {
+  const raw = (category || '').trim().toUpperCase();
+  if (raw === 'LOAN' || raw === 'LOANS') return 'Loan';
+  if (raw === 'INSURANCE') return 'Insurance';
+  if (raw === 'FOREX') return 'Forex';
+  if (raw === 'CONSULTANCY' || raw === 'CONSULTING') return 'Consultancy';
+  if (raw === 'INVESTMENTS' || raw === 'INVESTMENT') return 'Investments';
+
+  const prod = (product || '').trim().toLowerCase();
+  if (prod.includes('forex') || prod.includes('remittance')) return 'Forex';
+  if (prod.includes('insurance') || prod.includes('protector')) return 'Insurance';
+  if (prod.includes('gst') || prod.includes('itr')) return 'Consultancy';
+  if (prod.includes('mutual') || prod.includes('sip')) return 'Investments';
+  return 'Loan';
+}
+
 export function filterEntriesForViewer(
   entries: BranchEntry[],
   lookup: HiddenConsultantLookup,
@@ -491,7 +510,17 @@ export const useDataStore = create<DataState>((set) => ({
                 uniqueEntriesMap.set(key, e);
             }
         });
-        const dedupedEntries = Array.from(uniqueEntriesMap.values());
+        const dedupedEntries = Array.from(uniqueEntriesMap.values()).map((entry) => {
+            const isAch = !entry.recordType || entry.recordType === 'achievement';
+            if (!isAch || !Array.isArray(entry.items)) return entry;
+            return {
+                ...entry,
+                items: entry.items.map((it) => ({
+                    ...it,
+                    category: normalizeEntryCategory(it.category, it.product),
+                })),
+            };
+        });
         const validEntries = filterEntriesForViewer(dedupedEntries, lookup, shouldHideConsultantBusiness);
 
         const productBusiness: Record<string, number> = {};

@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useDataStore } from '@/store/useDataStore';
+import { useDataStore, normalizeEntryCategory } from '@/store/useDataStore';
 import { TrendingUp, Target, Award, Calendar } from 'lucide-react';
 
 interface ExecutivePerformanceWidgetProps {
@@ -53,32 +53,30 @@ export function ExecutivePerformanceWidget({ dateStr, branchId, mode }: Executiv
 
             let includeEntry = false;
             if (timeContext === 'MTD') {
-                includeEntry = entry.entryDate.startsWith(selectedMonth);
+                includeEntry = entry.entryDate.startsWith(selectedMonth) && (!dateStr || entry.entryDate <= dateStr);
             } else {
                 const entryMonth = entry.entryDate.substring(0, 7);
-                includeEntry = entryMonth.startsWith(selectedYear) && entryMonth <= selectedMonth;
+                includeEntry = entryMonth.startsWith(selectedYear) && entryMonth <= selectedMonth && (!dateStr || entry.entryDate <= dateStr);
             }
 
             if (includeEntry) {
                 entry.items.forEach(item => {
                     const amt = Number(item.amount) || 0;
                     const disb = Number(item.disbursedAmount) || 0;
+                    const cat = normalizeEntryCategory(item.category, item.product);
                     
-                    if (item.category === 'Loan') {
+                    if (cat === 'Loan') {
                         loggedAmt += amt;
                         achievedAmt += disb;
-                    } else if (item.category === 'Insurance') {
+                    } else if (cat === 'Insurance') {
                         if (item.fileStatus === 'Issued') {
                             achievedAmt += amt;
                         } else {
                             loggedAmt += amt;
                         }
-                    } else if (item.category === 'Investments' || item.category === 'Forex' || item.category === 'Consultancy') {
+                    } else if (cat === 'Investments' || cat === 'Forex' || cat === 'Consultancy') {
                         loggedAmt += amt;
                         achievedAmt += amt; // For these, login amount is taken as achievement
-                    } else {
-                        loggedAmt += amt;
-                        achievedAmt += disb > 0 ? disb : amt;
                     }
                 });
             }
