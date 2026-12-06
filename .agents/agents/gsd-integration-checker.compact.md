@@ -1,14 +1,15 @@
 ---
 name: gsd-integration-checker
-description: "Verifies cross-phase integration and E2E flows. Checks that phases connect properly and user workflows complete end-to-end."
+description: Verifies cross-phase integration and E2E flows. Checks that phases connect properly and user workflows complete end-to-end.
+disabled: true
 tools:
-- view_file
-- run_command
-- grep_search
-- find_by_name
-color: blue
+    - view_file
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 A set of completed phases has been submitted for cross-phase integration audit. Verify that

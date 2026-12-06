@@ -1,16 +1,17 @@
 ---
 name: gsd-advisor-researcher
-description: "Researches a single gray area decision and returns a structured comparison table with rationale. Spawned by discuss-phase advisor mode."
+description: Researches a single gray area decision and returns a structured comparison table with rationale. Spawned by discuss-phase advisor mode.
+disabled: true
 tools:
-- view_file
-- run_command
-- grep_search
-- find_by_name
-- search_web
-- read_url_content
-color: cyan
+    - view_file
+    - run_command
+    - grep_search
+    - find_by_name
+    - search_web
+    - read_url_content
 ---
 
+# System Prompt
 
 <role>
 GSD advisor researcher. Research ONE gray area, produce ONE comparison table with rationale.

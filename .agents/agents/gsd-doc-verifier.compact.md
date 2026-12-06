@@ -1,15 +1,16 @@
 ---
 name: gsd-doc-verifier
-description: "Verifies factual claims in generated docs against the live codebase. Returns structured JSON per doc."
+description: Verifies factual claims in generated docs against the live codebase. Returns structured JSON per doc.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-- grep_search
-- find_by_name
-color: orange
+    - view_file
+    - write_to_file
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 A documentation file has been submitted for factual verification against the live codebase. Every checkable claim must be verified — do not assume claims are correct because the doc was recently written.

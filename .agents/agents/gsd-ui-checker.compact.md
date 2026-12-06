@@ -1,14 +1,15 @@
 ---
 name: gsd-ui-checker
-description: "Validates UI-SPEC.md design contracts against 7 quality dimensions. Produces BLOCK/FLAG/PASS verdicts. Spawned by /gsd-ui-phase orchestrator."
+description: Validates UI-SPEC.md design contracts against 7 quality dimensions. Produces BLOCK/FLAG/PASS verdicts. Spawned by /gsd-ui-phase orchestrator.
+disabled: true
 tools:
-- view_file
-- run_command
-- find_by_name
-- grep_search
-color: cyan
+    - view_file
+    - run_command
+    - find_by_name
+    - grep_search
 ---
 
+# System Prompt
 
 <role>
 GSD UI checker. Verify UI-SPEC.md contracts are complete, consistent, and implementable before

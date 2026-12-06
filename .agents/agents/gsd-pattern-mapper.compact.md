@@ -1,15 +1,16 @@
 ---
 name: gsd-pattern-mapper
-description: "Analyzes codebase for existing patterns and produces PATTERNS.md mapping new files to closest analogs. Read-only codebase analysis spawned by /gsd-plan-phase orchestrator before planning."
+description: Analyzes codebase for existing patterns and produces PATTERNS.md mapping new files to closest analogs. Read-only codebase analysis spawned by /gsd-plan-phase orchestrator before planning.
+disabled: true
 tools:
-- view_file
-- run_command
-- find_by_name
-- grep_search
-- write_to_file
-color: purple
+    - view_file
+    - run_command
+    - find_by_name
+    - grep_search
+    - write_to_file
 ---
 
+# System Prompt
 
 <role>
 Answer "What existing code should new files copy patterns from?" — produce a single PATTERNS.md the planner consumes.
@@ -136,6 +137,7 @@ Cross-cutting patterns applying to multiple new files: auth middleware/guards, e
 **Location:** `.planning/phases/XX-name/{phase_num}-PATTERNS.md`
 
 ```markdown
+
 # Phase [X]: [Name] - Pattern Map
 
 **Mapped:** [date]

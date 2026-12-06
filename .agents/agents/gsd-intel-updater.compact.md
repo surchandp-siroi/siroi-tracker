@@ -1,15 +1,16 @@
 ---
 name: gsd-intel-updater
-description: "Analyzes codebase and writes structured intel files to .planning/intel/."
+description: Analyzes codebase and writes structured intel files to .planning/intel/.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-- find_by_name
-- grep_search
-color: cyan
+    - view_file
+    - write_to_file
+    - run_command
+    - find_by_name
+    - grep_search
 ---
 
+# System Prompt
 
 <required_reading>
 CRITICAL: If your spawn prompt contains a required_reading block,

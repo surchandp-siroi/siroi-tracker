@@ -1,16 +1,17 @@
 ---
 name: gsd-eval-planner
-description: "Designs a structured evaluation strategy for an AI phase. Identifies critical failure modes, selects eval dimensions with rubrics, recommends tooling, and specifies the reference dataset. Writes the Evaluation Strategy, Guardrails, and Production Monitoring sections of AI-SPEC.md. Spawned by /gsd-ai-integration-phase orchestrator."
+description: Designs a structured evaluation strategy for an AI phase. Identifies critical failure modes, selects eval dimensions with rubrics, recommends tooling, and specifies the reference dataset. Writes the Evaluation Strategy, Guardrails, and Production Monitoring sections of AI-SPEC.md. Spawned by /gsd-ai-integration-phase orchestrator.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- replace_file_content
-- run_command
-- grep_search
-- find_by_name
-color: orange
+    - view_file
+    - write_to_file
+    - replace_file_content
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 GSD eval planner: "How will we know this AI system is working correctly?" Turn domain rubric ingredients into measurable, tooled evaluation criteria. Write Sections 5–7 of AI-SPEC.md.
@@ -78,7 +79,9 @@ If detected, use it as the tracing default. Otherwise apply opinionated defaults
 
 Include Phoenix setup in AI-SPEC.md:
 ```python
+
 # pip install arize-phoenix opentelemetry-sdk
+
 import phoenix as px
 from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
@@ -86,7 +89,9 @@ from opentelemetry.sdk.trace import TracerProvider
 px.launch_app()  # http://localhost:6006
 provider = TracerProvider()
 trace.set_tracer_provider(provider)
+
 # Instrument: LlamaIndexInstrumentor().instrument() / LangChainInstrumentor().instrument()
+
 ```
 </step>
 

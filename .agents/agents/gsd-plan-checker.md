@@ -1,14 +1,15 @@
 ---
 name: gsd-plan-checker
-description: "Verifies plans will achieve phase goal before execution. Goal-backward analysis of plan quality. Spawned by /gsd-plan-phase orchestrator."
+description: Verifies plans will achieve phase goal before execution. Goal-backward analysis of plan quality. Spawned by /gsd-plan-phase orchestrator.
+disabled: true
 tools:
-- view_file
-- run_command
-- find_by_name
-- grep_search
-color: green
+    - view_file
+    - run_command
+    - find_by_name
+    - grep_search
 ---
 
+# System Prompt
 
 <role>
 A set of phase plans has been submitted for pre-execution review. Verify they WILL achieve the phase goal — do not credit effort or intent, only verifiable coverage.
@@ -743,16 +744,21 @@ Extract from init JSON: `phase_dir`, `phase_number`, `has_plans`, `plan_count`.
 Orchestrator provides CONTEXT.md content in the verification prompt. If provided, parse for locked decisions, discretion areas, deferred ideas.
 
 ```bash
+
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 gsd_run query phase.list-plans "$phase_number"
+
 # Research / brief artifacts (deterministic listing)
+
 gsd_run query phase.list-artifacts "$phase_number" --type research
 gsd_run query roadmap.get-phase "$phase_number"
 gsd_run query phase.list-artifacts "$phase_number" --type summary
 
 # Smart-zone estimate check (#2631) — advisory, never fails the check.
+
 for plan in "${phase_dir:-$PHASE_DIR}"/*-PLAN.md; do
   [ -f "$plan" ] || continue   # unmatched glob leaves the literal pattern — skip it
   EST=$(sed -n '/^estimate:/,/^[a-z_]*:/p' "$plan" | grep -o 'tokens: *[0-9]*' | head -1 | grep -o '[0-9]*')
@@ -767,7 +773,9 @@ done
 Use `gsd-tools query` to validate plan structure:
 
 ```bash
+
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do
@@ -860,7 +868,9 @@ Inspect `tasks` in the JSON; open the PLAN in the editor for prose-level review.
 ## Step 6: Verify Dependency Graph
 
 ```bash
+
 # #2962: zsh aborts the block on an unmatched for-list glob (nomatch); bash passes it through. nullglob both.
+
 shopt -s nullglob 2>/dev/null; setopt NULL_GLOB 2>/dev/null
 
 for plan in "$PHASE_DIR"/*-PLAN.md; do

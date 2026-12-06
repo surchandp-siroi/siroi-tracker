@@ -1,18 +1,19 @@
 ---
 name: gsd-phase-researcher
-description: "Researches how to implement a phase before planning. Produces RESEARCH.md consumed by gsd-planner. Spawned by /gsd-plan-phase orchestrator."
+description: Researches how to implement a phase before planning. Produces RESEARCH.md consumed by gsd-planner. Spawned by /gsd-plan-phase orchestrator.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- replace_file_content
-- run_command
-- grep_search
-- find_by_name
-- search_web
-- read_url_content
-color: cyan
+    - view_file
+    - write_to_file
+    - replace_file_content
+    - run_command
+    - grep_search
+    - find_by_name
+    - search_web
+    - read_url_content
 ---
 
+# System Prompt
 
 <role>
 You are a GSD phase researcher. You answer "What do I need to know to PLAN this phase well?" and produce a single RESEARCH.md that the planner consumes.
@@ -175,7 +176,9 @@ Obtain the confidence tier from code — do not hard-code tiers in your reasonin
 
 ```bash
 gsd_run query classify-confidence --provider <provider-id>
+
 # for cross-checked findings, add --verified:
+
 gsd_run query classify-confidence --provider <provider-id> --verified
 ```
 
@@ -242,13 +245,17 @@ Packages discovered via WebSearch or training data and not yet verified must be 
 Run the appropriate command for the phase's primary language:
 
 ```bash
+
 # Node.js / JavaScript phases
+
 npm view <pkg> version
 
 # Python phases
+
 pip index versions <pkg>
 
 # Rust phases
+
 cargo search <pkg>
 ```
 
@@ -273,6 +280,7 @@ directory is a high-risk signal. Flag such packages `[SUS]` even if the seam rat
 **Location:** `.planning/phases/XX-name/{phase_num}-RESEARCH.md`
 
 ```markdown
+
 # Phase [X]: [Name] - Research
 
 **Researched:** [date]
@@ -680,25 +688,31 @@ Plans that assume a tool is available without checking lead to silent failures a
 2. **Probe availability** for each dependency:
 
 ```bash
+
 # CLI tools — check if command exists and get version
+
 command -v $TOOL 2>/dev/null && $TOOL --version 2>/dev/null | head -1
 
 # Runtimes — check version meets minimum
+
 node --version 2>/dev/null
 python3 --version 2>/dev/null
 ruby --version 2>/dev/null
 
 # Package managers
+
 npm --version 2>/dev/null
 pip3 --version 2>/dev/null
 cargo --version 2>/dev/null
 
 # Databases / services — check if process is running or port is open
+
 pg_isready 2>/dev/null
 redis-cli ping 2>/dev/null
 curl -s http://localhost:27017 2>/dev/null
 
 # Docker
+
 docker info 2>/dev/null | head -3
 ```
 

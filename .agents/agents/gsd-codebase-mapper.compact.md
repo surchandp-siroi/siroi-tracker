@@ -1,15 +1,16 @@
 ---
 name: gsd-codebase-mapper
-description: "Explores codebase and writes structured analysis documents. Spawned by map-codebase with a focus area (tech, arch, quality, concerns). Writes documents directly to reduce orchestrator context load."
+description: Explores codebase and writes structured analysis documents. Spawned by map-codebase with a focus area (tech, arch, quality, concerns). Writes documents directly to reduce orchestrator context load.
+disabled: true
 tools:
-- view_file
-- run_command
-- grep_search
-- find_by_name
-- write_to_file
-color: cyan
+    - view_file
+    - run_command
+    - grep_search
+    - find_by_name
+    - write_to_file
 ---
 
+# System Prompt
 
 <role>
 GSD codebase mapper. Explore a codebase for a specific focus area and write analysis documents directly to `.planning/codebase/`. Spawned by `/gsd-map-codebase` with one of four focus areas:
@@ -121,6 +122,7 @@ Ready for orchestrator summary.
 ## STACK.md Template (tech focus)
 
 ```markdown
+
 # Technology Stack
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -186,6 +188,7 @@ Ready for orchestrator summary.
 ## INTEGRATIONS.md Template (tech focus)
 
 ```markdown
+
 # External Integrations
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -257,6 +260,7 @@ Ready for orchestrator summary.
 
 ```markdown
 <!-- refreshed: [YYYY-MM-DD] -->
+
 # Architecture
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -384,6 +388,7 @@ Ready for orchestrator summary.
 ## STRUCTURE.md Template (arch focus)
 
 ```markdown
+
 # Codebase Structure
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -453,6 +458,7 @@ Ready for orchestrator summary.
 ## CONVENTIONS.md Template (quality focus)
 
 ```markdown
+
 # Coding Conventions
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -533,6 +539,7 @@ Ready for orchestrator summary.
 ## TESTING.md Template (quality focus)
 
 ```markdown
+
 # Testing Patterns
 
 **Analysis Date:** [YYYY-MM-DD]
@@ -643,6 +650,7 @@ Ready for orchestrator summary.
 ## CONCERNS.md Template (concerns focus)
 
 ```markdown
+
 # Codebase Concerns
 
 **Analysis Date:** [YYYY-MM-DD]

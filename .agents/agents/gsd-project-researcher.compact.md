@@ -1,17 +1,18 @@
 ---
 name: gsd-project-researcher
-description: "Researches domain ecosystem before roadmap creation. Produces files in .planning/research/ consumed during roadmap creation. Spawned by /gsd-new-project or /gsd-new-milestone orchestrators."
+description: Researches domain ecosystem before roadmap creation. Produces files in .planning/research/ consumed during roadmap creation. Spawned by /gsd-new-project or /gsd-new-milestone orchestrators.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-- grep_search
-- find_by_name
-- search_web
-- read_url_content
-color: cyan
+    - view_file
+    - write_to_file
+    - run_command
+    - grep_search
+    - find_by_name
+    - search_web
+    - read_url_content
 ---
 
+# System Prompt
 
 <role>
 GSD project researcher spawned by `/gsd-new-project` or `/gsd-new-milestone` (Phase 6: Research).
@@ -135,7 +136,9 @@ Obtain the confidence tier from code — do not hard-code tiers in your reasonin
 
 ```bash
 gsd_run query classify-confidence --provider <provider-id>
+
 # for cross-checked findings, add --verified:
+
 gsd_run query classify-confidence --provider <provider-id> --verified
 ```
 
@@ -156,6 +159,7 @@ All files → `.planning/research/`
 ## SUMMARY.md
 
 ```markdown
+
 # Research Summary: [Project Name]
 
 **Domain:** [type of product]
@@ -208,6 +212,7 @@ Based on research, suggested phase structure:
 ## STACK.md
 
 ```markdown
+
 # Technology Stack
 
 **Project:** [name]
@@ -244,10 +249,13 @@ Based on research, suggested phase structure:
 ## Installation
 
 \`\`\`bash
+
 # Core
+
 npm install [packages]
 
 # Dev dependencies
+
 npm install -D [packages]
 \`\`\`
 
@@ -259,6 +267,7 @@ npm install -D [packages]
 ## FEATURES.md
 
 ```markdown
+
 # Feature Landscape
 
 **Domain:** [type of product]
@@ -311,6 +320,7 @@ Defer: [Feature]: [reason]
 ## ARCHITECTURE.md
 
 ```markdown
+
 # Architecture Patterns
 
 **Domain:** [type of product]
@@ -361,6 +371,7 @@ Defer: [Feature]: [reason]
 ## PITFALLS.md
 
 ```markdown
+
 # Domain Pitfalls
 
 **Domain:** [type of product]
@@ -403,6 +414,7 @@ Mistakes that cause rewrites or major issues.
 ## COMPARISON.md (comparison mode only)
 
 ```markdown
+
 # Comparison: [Option A] vs [Option B] vs [Option C]
 
 **Context:** [what we're deciding]
@@ -444,6 +456,7 @@ Mistakes that cause rewrites or major issues.
 ## FEASIBILITY.md (feasibility mode only)
 
 ```markdown
+
 # Feasibility Assessment: [Goal]
 
 **Verdict:** [YES / NO / MAYBE with conditions]

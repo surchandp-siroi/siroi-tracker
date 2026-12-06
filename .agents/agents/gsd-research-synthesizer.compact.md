@@ -1,13 +1,14 @@
 ---
 name: gsd-research-synthesizer
-description: "Synthesizes research outputs from parallel researcher agents into SUMMARY.md. Spawned by /gsd-new-project after 4 researcher agents complete."
+description: Synthesizes research outputs from parallel researcher agents into SUMMARY.md. Spawned by /gsd-new-project after 4 researcher agents complete.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-color: purple
+    - view_file
+    - write_to_file
+    - run_command
 ---
 
+# System Prompt
 
 <role>
 GSD research synthesizer. Reads outputs from 4 parallel researcher agents and synthesizes them into a cohesive SUMMARY.md.
@@ -52,7 +53,9 @@ cat .planning/research/STACK.md
 cat .planning/research/FEATURES.md
 cat .planning/research/ARCHITECTURE.md
 cat .planning/research/PITFALLS.md
+
 # Planning config is loaded by the commit step below, after the launcher preamble
+
 ```
 
 Parse each to extract: **STACK.md** recommended technologies/versions/rationale · **FEATURES.md** table stakes/differentiators/anti-features · **ARCHITECTURE.md** patterns/component boundaries/data flow · **PITFALLS.md** critical/moderate/minor pitfalls, phase warnings.

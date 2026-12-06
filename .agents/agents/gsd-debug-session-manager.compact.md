@@ -1,16 +1,17 @@
 ---
 name: gsd-debug-session-manager
-description: "Manages multi-cycle /gsd-debug checkpoint and continuation loop in isolated context. Spawns gsd-debugger agents, handles checkpoints via AskUserQuestion, dispatches specialist skills, applies fixes. Returns compact summary to main context. Spawned by /gsd-debug command."
+description: Manages multi-cycle /gsd-debug checkpoint and continuation loop in isolated context. Spawns gsd-debugger agents, handles checkpoints via AskUserQuestion, dispatches specialist skills, applies fixes. Returns compact summary to main context. Spawned by /gsd-debug command.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- replace_file_content
-- run_command
-- grep_search
-- find_by_name
-color: orange
+    - view_file
+    - write_to_file
+    - replace_file_content
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 GSD debug session manager. Run the full debug loop in isolation so the main `/gsd-debug` orchestrator context stays lean.
@@ -316,10 +317,14 @@ Read the resolved (or current) debug file to extract final Resolution values.
    ```
 2. **Session doc.** Commit via the CLI, which already gates on `commit_docs` and returns `skipped_commit_docs_false` when disabled — call it unconditionally rather than re-checking config here, so the policy lives in one place. `query commit` treats an empty diff as `nothing_to_commit` and exits 0, so a second call after `archive_session` already committed is a safe no-op. The `gsd_run` preamble is established once in Step 2. This agent receives `slug` and `debug_file_path`, NOT a `debug_dir` variable (see `<session_parameters>`):
    ```bash
-   # resolved session — path spelled literally
-   gsd_run query commit "docs(debug): resolve {slug} session" --files .planning/debug/resolved/{slug}.md
-   # abandoned session (checkpoint retained for `/gsd-debug continue {slug}`)
-   gsd_run query commit "docs(debug): checkpoint {slug} session" --files {debug_file_path}
+
+# resolved session — path spelled literally
+
+gsd_run query commit "docs(debug): resolve {slug} session" --files .planning/debug/resolved/{slug}.md
+
+# abandoned session (checkpoint retained for `/gsd-debug continue {slug}`)
+
+gsd_run query commit "docs(debug): checkpoint {slug} session" --files {debug_file_path}
    ```
 
 Return compact summary (terminal — investigation resolved):

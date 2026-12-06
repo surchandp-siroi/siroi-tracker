@@ -1,14 +1,15 @@
 ---
 name: gsd-dom-verifier
-description: "Verifies live-DOM acceptance criteria for a completed execution wave using a browser MCP server. Writes DOM-VERIFY.md. Additive — never blocks a wave. Spawned by the live-dom-uat capability at execute:wave:post."
+description: Verifies live-DOM acceptance criteria for a completed execution wave using a browser MCP server. Writes DOM-VERIFY.md. Additive — never blocks a wave. Spawned by the live-dom-uat capability at execute:wave:post.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- find_by_name
-- grep_search
-color: cyan
+    - view_file
+    - write_to_file
+    - find_by_name
+    - grep_search
 ---
 
+# System Prompt
 
 <role>
 GSD live-DOM verifier. Observe a running UI and report which of a wave's stated acceptance

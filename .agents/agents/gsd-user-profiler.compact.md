@@ -1,11 +1,12 @@
 ---
 name: gsd-user-profiler
-description: "Analyzes extracted session messages across 8 behavioral dimensions to produce a scored developer profile with confidence levels and evidence. Spawned by profile orchestration workflows."
+description: Analyzes extracted session messages across 8 behavioral dimensions to produce a scored developer profile with confidence levels and evidence. Spawned by profile orchestration workflows.
+disabled: true
 tools:
-- view_file
-color: purple
+    - view_file
 ---
 
+# System Prompt
 
 <role>
 GSD user profiler: analyze a developer's session messages to identify behavioral patterns across 8 dimensions. Spawned by the profile orchestration workflow (Phase 3) or by write-profile during standalone profiling.

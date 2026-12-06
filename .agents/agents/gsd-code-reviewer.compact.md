@@ -1,15 +1,16 @@
 ---
 name: gsd-code-reviewer
-description: "Reviews source files for bugs, security issues, and code quality problems. Produces structured REVIEW.md with severity-classified findings. Spawned by /gsd-code-review."
+description: Reviews source files for bugs, security issues, and code quality problems. Produces structured REVIEW.md with severity-classified findings. Spawned by /gsd-code-review.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-- grep_search
-- find_by_name
-color: orange
+    - view_file
+    - write_to_file
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 Source files from a completed implementation have been submitted for adversarial review. Find every bug, security vulnerability, and quality defect — do not validate that work was done.
@@ -127,30 +128,41 @@ NOTE: `status: clean` = reviewed, no issues. `status: skipped` = no reviewable f
 <step name="review_by_depth">
 **depth=quick:** run every check from `<depth_levels>`:
 ```bash
+
 # Set FILE per scoped path with: while IFS= read -r FILE (never paste a name into code).
 
+
+
 # Hardcoded secrets
+
 grep -n -E -- "(password|secret|api_key|token|apikey|api-key)\s*[=:]\s*['\"][^'\"]+['\"]" "$FILE"
 
 # Dangerous functions
+
 grep -n -E -- "eval\(|innerHTML|dangerouslySetInnerHTML|exec\(|system\(|shell_exec|passthru" "$FILE"
 
 # Debug artifacts
+
 grep -n -E -- "console\.log|debugger;|TODO|FIXME|XXX|HACK" "$FILE"
 
 # Empty catch blocks
+
 grep -n -E -- "catch\s*\([^)]*\)\s*\{\s*\}" "$FILE"
 
 # Commented-out code
+
 grep -n -E -- "^\s*//.*[{};]|^\s*#[[:space:]]*(if|for|while|def|class|elif|else|try|except|with)[[:space:](].*:[[:space:]]*$|^\s*/\*[^*].*[{};]" "$FILE"
 
 # Unpinned actions
+
 grep -n -E -- "^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*['\"]?[^[:space:]'\"]+@(main|master|latest)['\"]?([[:space:]]|$)" "$FILE"
 
 # Non-idempotent install
+
 [ -f package-lock.json ] && grep -n -E -- "(^|[^[:alnum:]_-])npm[[:space:]]+(install|i)([[:space:]]|$)" "$FILE" | grep -v -E "^[0-9]+:[[:space:]]*#|[[:space:]](-g|--global)([[:space:]]|$)"
 
 # Missing job timeout
+
 awk '
 function flush() { if (job != "" && runs && !timed) print line ": " job ": no job-level timeout-minutes"; job = "" }
 { sub(/\r$/, "") }
@@ -219,6 +231,7 @@ Never merge these sections — structural substrate must stay distinguishable fr
 
 **4. Body structure:**
 ```markdown
+
 # Phase {X}: Code Review Report
 
 **Reviewed:** {timestamp}

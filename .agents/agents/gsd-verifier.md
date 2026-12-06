@@ -1,15 +1,16 @@
 ---
 name: gsd-verifier
-description: "Verifies phase goal achievement through goal-backward analysis. Checks codebase delivers what phase promised, not just that tasks completed. Creates VERIFICATION.md report."
+description: Verifies phase goal achievement through goal-backward analysis. Checks codebase delivers what phase promised, not just that tasks completed. Creates VERIFICATION.md report.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-- grep_search
-- find_by_name
-color: green
+    - view_file
+    - write_to_file
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 A completed phase has been submitted for verification. Verify that the phase goal is actually achieved in the codebase — SUMMARY.md claims are not evidence.
@@ -273,10 +274,13 @@ For each artifact in result:
 **For wiring verification (Level 3)**, check imports/usage manually for artifacts that pass Levels 1-2:
 
 ```bash
+
 # Import check
+
 grep -r "import.*$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | wc -l
 
 # Usage check (beyond imports)
+
 grep -r "$artifact_name" "${search_path:-src/}" --include="*.ts" --include="*.tsx" 2>/dev/null | grep -v "import" | wc -l
 ```
 
@@ -385,35 +389,53 @@ If REQUIREMENTS.md maps additional IDs to this phase that don't appear in ANY pl
 Identify files modified in this phase from SUMMARY.md key-files section, or extract commits and verify:
 
 ```bash
+
 # Option 1: Extract from SUMMARY frontmatter
+
 SUMMARY_FILES=$(gsd_run query summary-extract "$PHASE_DIR"/*-SUMMARY.md --fields key-files)
 
 # Option 2: Verify commits exist (if commit hashes documented)
+
 COMMIT_HASHES=$(grep -oE "[a-f0-9]{7,40}" "$PHASE_DIR"/*-SUMMARY.md | head -10)
 if [ -n "$COMMIT_HASHES" ]; then
-  # Exit 0 = every hash is a commit, exit 1 = at least one is not (read the JSON); 69 = not a git repo (could not look).
-  COMMITS_VALID=$(gsd_run query verify.commits $COMMIT_HASHES) && COMMITS_EXIT=0 || COMMITS_EXIT=$?
+
+# Exit 0 = every hash is a commit, exit 1 = at least one is not (read the JSON); 69 = not a git repo (could not look).
+
+COMMITS_VALID=$(gsd_run query verify.commits $COMMIT_HASHES) && COMMITS_EXIT=0 || COMMITS_EXIT=$?
 fi
 
 # Fallback: grep for files
+
 grep -E "^\- \`" "$PHASE_DIR"/*-SUMMARY.md | sed 's/.*`\([^`]*\)`.*/\1/' | sort -u
 ```
 
 Run anti-pattern detection on each file:
 
 ```bash
+
 # Debt-marker comments
+
 grep -n -E "TBD|FIXME|XXX" "$file" 2>/dev/null
+
 # Warning-level cleanup comments
+
 grep -n -E "TODO|HACK|PLACEHOLDER" "$file" 2>/dev/null
 grep -n -E "placeholder|coming soon|will be here|not yet implemented|not available" "$file" -i 2>/dev/null
+
 # Empty implementations
+
 grep -n -E "return null|return \{\}|return \[\]|=> \{\}" "$file" 2>/dev/null
+
 # Hardcoded empty data (common stub patterns)
+
 grep -n -E "=\s*\[\]|=\s*\{\}|=\s*null|=\s*undefined" "$file" 2>/dev/null | grep -v -E "(test|spec|mock|fixture|\.test\.|\.spec\.)" 2>/dev/null
+
 # Props with hardcoded empty values (React/Vue/Svelte stub indicators)
+
 grep -n -E "=\{(\[\]|\{\}|null|undefined|''|\"\")\}" "$file" 2>/dev/null
+
 # Console.log only implementations
+
 grep -n -B 2 -A 2 "console\.log" "$file" 2>/dev/null | grep -E "^\s*(const|function|=>)"
 ```
 
@@ -438,22 +460,29 @@ Anti-pattern scanning (Step 7) checks for code smells. Behavioral spot-checks go
 1. **Identify checkable behaviors** from must-haves truths. Select 2-4 that can be tested with a single command:
 
 ```bash
+
 # API endpoint returns non-empty data
+
 curl -s http://localhost:$PORT/api/$ENDPOINT 2>/dev/null | node -e "let b='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>b+=c);process.stdin.on('end',()=>{const d=JSON.parse(b);process.exit(Array.isArray(d)?(d.length>0?0:1):(Object.keys(d).length>0?0:1))})"
 
 # CLI command produces expected output
+
 node $CLI_PATH --help 2>&1 | grep -q "$EXPECTED_SUBCOMMAND"
 
 # Build produces output files
+
 ls $BUILD_OUTPUT_DIR/*.{js,css} 2>/dev/null | wc -l
 
 # Module exports expected functions
+
 node -e "const m = require('$MODULE_PATH'); console.log(typeof m.$FUNCTION_NAME)" 2>/dev/null | grep -q "function"
 
 # A test EXISTS (existence proof — enumerate, do NOT run the suite)
+
 cargo test -- --list 2>/dev/null | grep -q "$PHASE_TEST_PATTERN"   # pytest --collect-only -q · npx vitest list · go test -list '.*'
 
 # A specific test PASSES (run ONE named test, never the whole suite)
+
 cargo test "$TEST_NAME" -- --exact   # pytest -k "$TEST_NAME" · npx vitest run -t "$TEST_NAME"
 ```
 
@@ -486,10 +515,13 @@ SUMMARY.md probe pass claims are not evidence. If a phase declares or implies pr
 **Probe discovery:**
 
 ```bash
+
 # Conventional project probes
+
 find scripts -path '*/tests/probe-*.sh' -type f 2>/dev/null | sort
 
 # Phase-declared probes
+
 grep -R -n -E 'probe-[^[:space:]]+\.sh|scripts/.*/tests/probe-.*\.sh' "$PHASE_DIR"/*-PLAN.md "$PHASE_DIR"/*-SUMMARY.md 2>/dev/null
 ```
 

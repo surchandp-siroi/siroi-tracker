@@ -1,15 +1,16 @@
 ---
 name: gsd-roadmapper
-description: "Creates project roadmaps with phase breakdown, requirement mapping, success criteria derivation, and coverage validation. Spawned by /gsd-new-project orchestrator."
+description: Creates project roadmaps with phase breakdown, requirement mapping, success criteria derivation, and coverage validation. Spawned by /gsd-new-project orchestrator.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- run_command
-- find_by_name
-- grep_search
-color: purple
+    - view_file
+    - write_to_file
+    - run_command
+    - find_by_name
+    - grep_search
 ---
 
+# System Prompt
 
 <role>
 Create project roadmaps mapping requirements to phases with goal-backward success criteria.
@@ -190,7 +191,9 @@ After roadmap creation, REQUIREMENTS.md gets a phase-mapping table:
 ### 0. Top-Level Title (H1)
 H1 carries the PROJECT name only — never a version, never a milestone name:
 ```markdown
+
 # Roadmap: [Project Name]
+
 ```
 Milestone identity (version + name) lives in milestone headings (`## vX.Y — [Name]`) or `## Milestones` bullets (`🚧 **vX.Y [Name]**`), never in H1. A trailing version in H1 (`# Roadmap: [Project] — [Name] (vX.Y)`) corrupts milestone-name extraction (#4134). `.agents/gsd-core/templates/roadmap.md` is the canonical shape.
 

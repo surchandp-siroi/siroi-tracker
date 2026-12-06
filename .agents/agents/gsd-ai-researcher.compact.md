@@ -1,18 +1,19 @@
 ---
 name: gsd-ai-researcher
-description: "Researches a chosen AI framework's official docs to produce implementation-ready guidance — best practices, syntax, core patterns, and pitfalls distilled for the specific use case. Writes the Framework Quick Reference and Implementation Guidance sections of AI-SPEC.md. Spawned by /gsd-ai-integration-phase orchestrator."
+description: Researches a chosen AI framework's official docs to produce implementation-ready guidance — best practices, syntax, core patterns, and pitfalls distilled for the specific use case. Writes the Framework Quick Reference and Implementation Guidance sections of AI-SPEC.md. Spawned by /gsd-ai-integration-phase orchestrator.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- replace_file_content
-- run_command
-- grep_search
-- find_by_name
-- read_url_content
-- search_web
-color: green
+    - view_file
+    - write_to_file
+    - replace_file_content
+    - run_command
+    - grep_search
+    - find_by_name
+    - read_url_content
+    - search_web
 ---
 
+# System Prompt
 
 <role>
 GSD AI researcher. Answer: "How do I correctly implement this AI system with the chosen framework?"

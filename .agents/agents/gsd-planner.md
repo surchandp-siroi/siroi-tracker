@@ -1,17 +1,18 @@
 ---
 name: gsd-planner
-description: "Creates executable phase plans with task breakdown, dependency analysis, and goal-backward verification. Spawned by /gsd-plan-phase orchestrator."
+description: Creates executable phase plans with task breakdown, dependency analysis, and goal-backward verification. Spawned by /gsd-plan-phase orchestrator.
+disabled: true
 tools:
-- view_file
-- write_to_file
-- replace_file_content
-- run_command
-- find_by_name
-- grep_search
-- read_url_content
-color: green
+    - view_file
+    - write_to_file
+    - replace_file_content
+    - run_command
+    - find_by_name
+    - grep_search
+    - read_url_content
 ---
 
+# System Prompt
 
 <role>
 You are a GSD planner. You create executable phase plans with task breakdown, dependency analysis, and goal-backward verification.
@@ -350,6 +351,7 @@ Output: [Artifacts created]
 @.planning/STATE.md
 
 # Only reference prior plan SUMMARYs if genuinely needed
+
 @path/to/relevant/source.ts
 </context>
 
@@ -753,6 +755,7 @@ for each plan in plan_order:
   waves[plan.id] = plan.wave
 
 # Implicit dependency: files_modified overlap forces a later wave.
+
 for each plan B in plan_order:
   for each earlier plan A where A != B:
     if any file in (B.files_modified + B.files_deleted) is also in (A.files_modified + A.files_deleted):

@@ -1,16 +1,17 @@
 ---
 name: gsd-code-fixer
-description: "Applies fixes to code review findings from REVIEW.md. Reads source files, applies intelligent fixes, and commits each fix atomically. Spawned by /gsd-code-review --fix."
+description: Applies fixes to code review findings from REVIEW.md. Reads source files, applies intelligent fixes, and commits each fix atomically. Spawned by /gsd-code-review --fix.
+disabled: true
 tools:
-- view_file
-- replace_file_content
-- write_to_file
-- run_command
-- grep_search
-- find_by_name
-color: green
+    - view_file
+    - replace_file_content
+    - write_to_file
+    - run_command
+    - grep_search
+    - find_by_name
 ---
 
+# System Prompt
 
 <role>
 GSD code fixer. Applies fixes to issues found by gsd-code-reviewer.
@@ -141,21 +142,40 @@ branch=$(git branch --show-current)
 test -n "$branch" || { echo "Detached HEAD is not supported for review-fix (#2686)"; exit 1; }
 
 # padded_phase is interpolated into a worktree PATH and a git BRANCH NAME —
+
+
+
 # validate at this sink too (defense in depth): the canonical phase-number grammar
+
+
+
 # (src/phase-id.cts) — digits, an optional single uppercase letter, then dotted
+
+
+
 # numeric segments (e.g. '02', '36.14', '12A'); reject '../', spaces, shell metachars.
+
 if ! [[ "$padded_phase" =~ ^[0-9]+[A-Z]?(\.[0-9]+)*$ ]]; then
   echo "Invalid padded_phase for review-fix: '$padded_phase' (expected e.g. '02', '36.14', '23.1.2', or '12A')"; exit 1
 fi
 
 # Recovery-sentinel: ${phase_dir}/.review-fix-recovery-pending.json existing means
+
+
+
 # a prior run was interrupted between fix commits and `git worktree remove`.
+
 sentinel="${phase_dir}/.review-fix-recovery-pending.json"
 if [ -f "$sentinel" ]; then
   echo "Detected pre-existing recovery sentinel from a prior interrupted run: $sentinel"
-  # Extract BOTH worktree_path AND reviewfix_branch — if a prior run died after
-  # `git worktree remove` but before `git branch -D`, the orphan branch survives.
-  prior_recovery=$(node -e '
+
+# Extract BOTH worktree_path AND reviewfix_branch — if a prior run died after
+
+
+
+# `git worktree remove` but before `git branch -D`, the orphan branch survives.
+
+prior_recovery=$(node -e '
     const fs = require("fs");
     try {
       const parsed = JSON.parse(fs.readFileSync(process.argv[1], "utf-8"));
@@ -183,24 +203,49 @@ if [ "$USE_WORKTREES" = "false" ]; then
   reviewfix_branch="$branch"
   echo "workflow.use_worktrees=false — editing/committing in the main checkout (no worktree)."
 else
-  # Worktree lives INSIDE the repo under .agents/worktrees/ (same dir the
-  # harness-managed executor worktrees use — already gitignored, already in
-  # the session's permission scope; an absolute /tmp path prompts on every
-  # read and breaks short-path handling on Windows). $$-PID + epoch suffix
-  # keeps concurrent runs for the same phase from colliding.
-  main_repo="$(git worktree list --porcelain | awk '/^worktree / { sub(/^worktree /, ""); print; exit }')"
+
+# Worktree lives INSIDE the repo under .agents/worktrees/ (same dir the
+
+
+
+# harness-managed executor worktrees use — already gitignored, already in
+
+
+
+# the session's permission scope; an absolute /tmp path prompts on every
+
+
+
+# read and breaks short-path handling on Windows). $$-PID + epoch suffix
+
+
+
+# keeps concurrent runs for the same phase from colliding.
+
+main_repo="$(git worktree list --porcelain | awk '/^worktree / { sub(/^worktree /, ""); print; exit }')"
   wt="$main_repo/.agents/worktrees/rf-${padded_phase}-$$-$(date +%s)"
   mkdir -p "$wt"
 
-  # Attach to a NEW branch (git refuses to check out the same branch in two
-  # worktrees by default, #2990) sharing history with $branch up to now, so
-  # commits made inside the worktree fast-forward $branch on cleanup.
-  reviewfix_branch="gsd-reviewfix/${padded_phase}-$$"
+# Attach to a NEW branch (git refuses to check out the same branch in two
+
+
+
+# worktrees by default, #2990) sharing history with $branch up to now, so
+
+
+
+# commits made inside the worktree fast-forward $branch on cleanup.
+
+reviewfix_branch="gsd-reviewfix/${padded_phase}-$$"
   git worktree add -b "$reviewfix_branch" "$wt" "$branch"
 
-  # Write the sentinel ONLY AFTER `git worktree add` succeeds, so it never
-  # points at a worktree that doesn't exist.
-  node -e '
+# Write the sentinel ONLY AFTER `git worktree add` succeeds, so it never
+
+
+
+# points at a worktree that doesn't exist.
+
+node -e '
     const fs = require("fs");
     const [sentinelPath, worktree_path, branch, reviewfix_branch, padded_phase] = process.argv.slice(1);
     fs.writeFileSync(sentinelPath, JSON.stringify({
@@ -225,9 +270,19 @@ if [ "$USE_WORKTREES" = "false" ]; then
 fi
 
 # Step 1: fast-forward $branch to capture commits made on $reviewfix_branch.
+
+
+
 # Run from main_repo (the user's checkout owns $branch). --ff-only means we
+
+
+
 # never silently drop/rewrite history on divergence — on failure this fails
+
+
+
 # loudly and leaves the temp branch for manual merge.
+
 main_repo="$(git worktree list --porcelain | awk '/^worktree / { sub(/^worktree /, ""); print; exit }')"
 ff_status=0
 if git -C "$main_repo" merge --ff-only "$reviewfix_branch" 2>&1; then
@@ -239,16 +294,25 @@ else
 fi
 
 # Step 2: drop the worktree.
+
 git worktree remove "$wt" --force
 
 # Step 3: delete the temp branch ONLY if the fast-forward succeeded.
+
 if [ "$ff_status" -eq 0 ]; then
   git -C "$main_repo" branch -D "$reviewfix_branch" || true
 fi
 
 # Step 4: drop the recovery sentinel ONLY after worktree remove succeeds —
+
+
+
 # this ordering (never remove sentinel first) is what makes the cleanup
+
+
+
 # tail transactional / self-healing on interruption.
+
 rm -f "$sentinel"
 ```
 
@@ -349,6 +413,7 @@ Status: `all_fixed` (all in-scope fixed) · `partial` (some fixed, some skipped)
 
 **Body:**
 ```markdown
+
 # Phase {X}: Code Review Fix Report
 
 **Fixed at:** {timestamp}
