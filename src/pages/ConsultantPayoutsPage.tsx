@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
+import { Navigate } from 'react-router-dom';
 import { Focusable } from 'react-aria-components';
+import { useAuthStore, isSharjuAccount } from '@/store/useAuthStore';
 import { useDataStore } from '@/store/useDataStore';
 import { Avatar } from '@/components/base/avatar/avatar';
 import { Chip } from '@/components/base/badges/chip';
@@ -28,6 +30,7 @@ import { ChevronSortDown } from '@/components/foundations/icons/chevrons';
 import { ScrollFade, useScrollFade } from '@/components/foundations/scroll-fade/scroll-fade';
 import { MonthPicker } from '@/components/ui/month-picker';
 import { triggerNotification } from '@/lib/notifications';
+import { getBankLogoPath } from '@/utils/bankMapper';
 import { cx } from '@/utils/cx';
 import {
   RiCheckLine,
@@ -88,6 +91,42 @@ function SortChevron({ active, dir }: { active: boolean; dir: SortDirection }) {
         active ? 'text-text-secondary' : 'text-text-tertiary'
       )}
     />
+  );
+}
+
+function ChannelLogoCell({ channel }: { channel?: string }) {
+  const [imgError, setImgError] = useState(false);
+  const label = (channel || '').trim();
+  if (!label || label === '-') {
+    return <span className="text-body-medium text-text-tertiary">—</span>;
+  }
+
+  const logoPath = !imgError ? getBankLogoPath(label) : null;
+
+  return (
+    <TooltipTrigger delay={150}>
+      <Focusable>
+        <span
+          tabIndex={0}
+          aria-label={label}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg border border-border-button-default bg-background-secondary-default p-1.5 outline-none transition-colors duration-150 ease-out hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+        >
+          {logoPath ? (
+            <img
+              src={logoPath}
+              alt={label}
+              onError={() => setImgError(true)}
+              className="size-full object-contain"
+            />
+          ) : (
+            <span className="text-caption-1-semibold text-text-secondary select-none">
+              {initialsOf(label)}
+            </span>
+          )}
+        </span>
+      </Focusable>
+      <Tooltip size="md">{label}</Tooltip>
+    </TooltipTrigger>
   );
 }
 
@@ -156,7 +195,64 @@ const computePayoutMetrics = (
   };
 };
 
+const parseIsoYearMonthDay = (
+  raw?: string | null
+): { year: number; month: number; day: number } | null => {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '-') return null;
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const rawDay = Number(match[3]);
+    if (year >= 1900 && month >= 1 && month <= 12) {
+      return { year, month, day: rawDay >= 1 && rawDay <= 31 ? rawDay : 1 };
+    }
+    return null;
+  }
+  const parsed = new Date(trimmed);
+  if (isNaN(parsed.getTime())) return null;
+  return {
+    year: parsed.getFullYear(),
+    month: parsed.getMonth() + 1,
+    day: parsed.getDate(),
+  };
+};
+
+const addMonthsYM = (year: number, month: number, deltaMonths: number): string => {
+  const d = new Date(year, month - 1 + deltaMonths, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+/**
+ * Maps a disbursed loan item to its consultant settlement month (YYYY-MM):
+ * - HDFC Bank: 24th prev -> 23rd curr (day <= 23 => +1 month; day >= 24 => +2 months)
+ * - ICICI Bank: 21st prev -> 20th curr (day <= 20 => +1 month; day >= 21 => +2 months)
+ * - All other channel partners: stays in its exact disbursed month (+0 months)
+ */
+const getPayoutMonth = (item: {
+  disbursedDate?: string | null;
+  _entryDate?: string | null;
+  channel?: string | null;
+}): string | null => {
+  const parsed =
+    parseIsoYearMonthDay(item.disbursedDate) ?? parseIsoYearMonthDay(item._entryDate);
+  if (!parsed) return null;
+
+  const ch = (item.channel || '').trim().toLowerCase();
+  let offsetMonths = 0;
+  if (ch.includes('hdfc')) {
+    offsetMonths = parsed.day >= 24 ? 2 : 1;
+  } else if (ch.includes('icici')) {
+    offsetMonths = parsed.day >= 21 ? 2 : 1;
+  }
+  return addMonthsYM(parsed.year, parsed.month, offsetMonths);
+};
+
 export default function ConsultantPayoutsPage() {
+  const { user, isInitialized } = useAuthStore();
+  const isSharju = isSharjuAccount(user?.email);
   const { entries, branches, updateCommission } = useDataStore();
 
   const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
@@ -300,14 +396,7 @@ export default function ConsultantPayoutsPage() {
     });
 
     if (filterMonth) {
-      items = items.filter((item) => {
-        const cleanDisbDate =
-          item.disbursedDate && item.disbursedDate.trim() !== '' && item.disbursedDate.trim() !== '-'
-            ? item.disbursedDate.trim()
-            : '';
-        const dateToCheck = cleanDisbDate || item._entryDate;
-        return dateToCheck?.startsWith(filterMonth);
-      });
+      items = items.filter((item) => getPayoutMonth(item) === filterMonth);
     }
 
     if (filterLocation !== 'all') {
@@ -336,7 +425,8 @@ export default function ConsultantPayoutsPage() {
         (item) =>
           (item.consultantName || '').toLowerCase().includes(q) ||
           (item.customerName || '').toLowerCase().includes(q) ||
-          (item.consultantEmail || '').toLowerCase().includes(q)
+          (item.consultantEmail || '').toLowerCase().includes(q) ||
+          (item.channel || '').toLowerCase().includes(q)
       );
     }
 
@@ -602,6 +692,10 @@ export default function ConsultantPayoutsPage() {
     },
   ];
 
+  if (isInitialized && !isSharju) {
+    return <Navigate to="/dashboard" replace />;
+  }
+
   return (
     <div className="w-full space-y-6">
       {/* Top Header */}
@@ -798,12 +892,12 @@ export default function ConsultantPayoutsPage() {
                 selectionMode="none"
                 containerClassName={cx(isFullscreen && 'overflow-visible')}
                 className={cx(
-                  'w-full min-w-[1720px] [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
+                  'w-full min-w-[1440px] [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
                   isFullscreen && '[&_th]:sticky [&_th]:top-0 [&_th]:z-20'
                 )}
               >
               <TableHeader>
-                <TableColumn id="entryDate" className="min-w-[130px]">
+                <TableColumn id="entryDate" className="min-w-[112px]">
                   <button
                     type="button"
                     onClick={() => toggleSort('entryDate')}
@@ -814,7 +908,7 @@ export default function ConsultantPayoutsPage() {
                   </button>
                 </TableColumn>
 
-                <TableColumn id="disbursedDate" className="min-w-[144px]">
+                <TableColumn id="disbursedDate" className="min-w-[126px]">
                   <button
                     type="button"
                     onClick={() => toggleSort('disbursedDate')}
@@ -825,7 +919,7 @@ export default function ConsultantPayoutsPage() {
                   </button>
                 </TableColumn>
 
-                <TableColumn id="consultant" isRowHeader className="min-w-[240px]">
+                <TableColumn id="consultant" isRowHeader className="min-w-[210px]">
                   <button
                     type="button"
                     onClick={() => toggleSort('consultantName')}
@@ -836,11 +930,11 @@ export default function ConsultantPayoutsPage() {
                   </button>
                 </TableColumn>
 
-                <TableColumn id="email" className="min-w-[84px]">
+                <TableColumn id="email" className="min-w-[68px]">
                   Email
                 </TableColumn>
 
-                <TableColumn id="customer" className="min-w-[190px]">
+                <TableColumn id="customer" className="min-w-[168px]">
                   <button
                     type="button"
                     onClick={() => toggleSort('customerName')}
@@ -851,7 +945,11 @@ export default function ConsultantPayoutsPage() {
                   </button>
                 </TableColumn>
 
-                <TableColumn id="disbursedAmt" className="min-w-[150px]">
+                <TableColumn id="channel" className="min-w-[76px]">
+                  Channel
+                </TableColumn>
+
+                <TableColumn id="disbursedAmt" className="min-w-[132px]">
                   <button
                     type="button"
                     onClick={() => toggleSort('disbursedAmount')}
@@ -862,31 +960,31 @@ export default function ConsultantPayoutsPage() {
                   </button>
                 </TableColumn>
 
-                <TableColumn id="payoutPct" className="min-w-[132px]">
+                <TableColumn id="payoutPct" className="min-w-[116px]">
                   Payout (%)
                 </TableColumn>
 
-                <TableColumn id="payoutAmt" className="min-w-[136px]">
+                <TableColumn id="payoutAmt" className="min-w-[118px]">
                   Payout amt
                 </TableColumn>
 
-                <TableColumn id="commissionPct" className="min-w-[136px]">
+                <TableColumn id="commissionPct" className="min-w-[120px]">
                   Commission (%)
                 </TableColumn>
 
-                <TableColumn id="settlementAmt" className="min-w-[132px]">
+                <TableColumn id="settlementAmt" className="min-w-[116px]">
                   Settlement
                 </TableColumn>
 
-                <TableColumn id="status" className="min-w-[168px]">
+                <TableColumn id="status" className="min-w-[154px]">
                   Status
                 </TableColumn>
 
-                <TableColumn id="settlementDate" className="min-w-[162px]">
+                <TableColumn id="settlementDate" className="min-w-[150px]">
                   Settlement date
                 </TableColumn>
 
-                <TableColumn id="revenue" className="min-w-[136px]">
+                <TableColumn id="revenue" className="min-w-[120px]">
                   <button
                     type="button"
                     onClick={() => toggleSort('revenue')}
@@ -897,7 +995,7 @@ export default function ConsultantPayoutsPage() {
                   </button>
                 </TableColumn>
 
-                <TableColumn id="actions" className="min-w-[108px] text-end">
+                <TableColumn id="actions" className="min-w-[96px] text-end">
                   Actions
                 </TableColumn>
               </TableHeader>
@@ -1008,6 +1106,11 @@ export default function ConsultantPayoutsPage() {
                         <span className="text-body-medium text-text-primary">
                           {item.customerName || '—'}
                         </span>
+                      </TableCell>
+
+                      {/* 6. Channel Partner (Bank Logo Only) */}
+                      <TableCell className="whitespace-nowrap">
+                        <ChannelLogoCell channel={item.channel} />
                       </TableCell>
 
                       {/* 6. Disbursed Amount (BoardUI Price Chip) */}

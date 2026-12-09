@@ -54,8 +54,17 @@ export const getBankLogoPath = (bankName: string): string | null => {
   const customMappings: Record<string, string> = {
     "au small finance bank": "aubl",
     "idfc first bank": "idfb",
+    "idfc": "idfb",
     "icici bank": "icic",
-    "kotak mahindra bank": "kkbk"
+    "icici": "icic",
+    "hdfc bank": "hdfc",
+    "hdfc": "hdfc",
+    "kotak mahindra bank": "kkbk",
+    "punjab & sind bank": "psib",
+    "sbi": "sbin",
+    "axis finance": "utib",
+    "indusind bank": "indb",
+    "yes bank": "yesb",
   };
 
   if (customMappings[normalizedInput]) {

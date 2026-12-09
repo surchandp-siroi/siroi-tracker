@@ -12,6 +12,7 @@ import { PushNotifications } from '@capacitor/push-notifications';
 import { LogoIcon } from '@/components/LogoIcon';
 import { DashboardSidebar, type DashboardNavItem } from '@/components/application/dashboard/dashboard-sidebar';
 import { toast } from '@/components/base/toast/toast';
+import { cx } from '@/utils/cx';
 import {
   RiDashboardLine,
   RiBox3Line,
@@ -283,7 +284,12 @@ export default function DashboardLayout() {
 
     if (isPerspectiveAdmin && canSeeConsultantOps) {
       items.push(
-        { key: 'consultant-approval', label: 'Consultant Approval', icon: RiCheckDoubleLine, href: '/dashboard/consultant-approval' },
+        { key: 'consultant-approval', label: 'Consultant Approval', icon: RiCheckDoubleLine, href: '/dashboard/consultant-approval' }
+      );
+    }
+
+    if (isPerspectiveAdmin && isSharju) {
+      items.push(
         { key: 'consultant-payouts', label: 'Consultant Payouts', icon: RiCoinsLine, href: '/dashboard/consultant-payouts' }
       );
     }
@@ -295,7 +301,7 @@ export default function DashboardLayout() {
     }
 
     return items;
-  }, [isPerspectiveAdmin, canSeeConsultantOps, canSeeProfitLoss]);
+  }, [isPerspectiveAdmin, canSeeConsultantOps, isSharju, canSeeProfitLoss]);
 
   const currentSelectedKey = useMemo(() => {
     const p = location.pathname;
@@ -369,7 +375,7 @@ export default function DashboardLayout() {
 
       <main 
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto p-4 pt-[90px] md:p-8 md:pt-6 pb-24 md:pb-8" 
+        className="flex-1 min-w-0 overflow-y-auto p-4 pt-[90px] md:p-8 md:pt-6 pb-24 md:pb-8" 
         style={isNative ? { 
           WebkitOverflowScrolling: 'touch',
           paddingTop: 'calc(env(safe-area-inset-top) + 90px)'
@@ -377,7 +383,14 @@ export default function DashboardLayout() {
           WebkitOverflowScrolling: 'touch'
         }}
       >
-        <div className="w-full max-w-[1200px] mx-auto space-y-6">
+        <div
+          className={cx(
+            'w-full mx-auto space-y-6 transition-[max-width] duration-200 ease-out',
+            location.pathname.startsWith('/dashboard/consultant-payouts')
+              ? 'max-w-full'
+              : 'max-w-[1200px]'
+          )}
+        >
           <Outlet />
         </div>
       </main>
