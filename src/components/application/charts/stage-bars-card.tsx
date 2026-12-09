@@ -87,6 +87,8 @@ export interface StageBarsCardProps {
   onRangeChange?: (id: string) => void;
   format?: (n: number) => string;
   className?: string;
+  /** Optional trailing control rendered in the card header (e.g. an IconButton). */
+  headerAction?: ReactNode;
   /** Click handler when a stage row or stat tile is clicked. */
   onStageClick?: (stage: StageBar, index: number) => void;
 }
@@ -143,6 +145,7 @@ export function StageBarsCard({
   onRangeChange,
   format = formatNumber,
   className,
+  headerAction,
   onStageClick,
 }: StageBarsCardProps = {}) {
   const localize = useTemplateCopy();
@@ -198,6 +201,7 @@ export function StageBarsCard({
         ranges={rangeList}
         rangeId={selectedId}
         onRangeChange={selectRange}
+        trailing={headerAction}
       />
 
       {/* Grid so the label column sizes to the longest stage name instead of

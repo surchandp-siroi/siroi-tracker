@@ -71,7 +71,7 @@ export function MonthPicker({
       <button
         type="button"
         className={cn(
-          "flex items-center justify-between gap-2.5 bg-white/90 dark:bg-slate-900/90 border border-slate-200/90 dark:border-white/10 px-3.5 py-1.5 text-xs font-bold rounded-xl text-accent-600 dark:text-accent-400 hover:bg-slate-50 dark:hover:bg-white/5 hover:border-accent-500/30 shadow-sm transition-all duration-200 cursor-pointer select-none whitespace-nowrap",
+          "flex items-center justify-between gap-2.5 bg-background-primary-default border border-border-button-default px-3.5 py-1.5 text-xs font-bold rounded-xl text-accent-600 dark:text-accent-400 hover:bg-background-primary-hover hover:border-border-button-hover shadow-sm transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98] cursor-pointer select-none whitespace-nowrap",
           buttonClassName
         )}
       >
@@ -81,7 +81,7 @@ export function MonthPicker({
         </div>
       </button>
 
-      <Popover className="w-[280px] p-4 bg-white dark:bg-background-primary-default rounded-2xl border border-slate-200/90 dark:border-white/10 shadow-2xl z-[9999]" placement="bottom start">
+      <Popover className="w-[280px] p-4 z-[9999]" placement="bottom start">
         {/* Year Navigation Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-white/5 mb-3">
           <button
@@ -119,9 +119,9 @@ export function MonthPicker({
                 type="button"
                 onClick={() => handleSelectMonth(idx)}
                 className={cn(
-                  "py-2.5 px-2 rounded-xl text-xs font-bold transition-all duration-150 cursor-pointer select-none text-center",
+                  "py-2.5 px-2 rounded-xl text-xs font-bold transition-[background-color,color,border-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.96] cursor-pointer select-none text-center",
                   isSelected
-                    ? "bg-button-primary text-white font-black shadow-md  scale-100"
+                    ? "bg-button-primary text-white font-black shadow-md"
                     : isCurrent
                     ? "border border-accent-500/40 text-accent-600 dark:text-accent-400 hover:bg-accent-50 dark:hover:bg-accent-950/40"
                     : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white"

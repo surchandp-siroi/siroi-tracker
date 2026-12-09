@@ -266,13 +266,14 @@ interface DataState {
   addBranch: (branch: Omit<Branch, 'id' | 'dailyAchievement'>) => void;
   deleteBranch: (id: string) => void;
   setBranchTarget: (branchId: string, monthYear: string, targetAmount: number, authorId: string, productTargets?: Record<string, number>) => Promise<boolean>;
+  setBranchTargetsBatch: (monthYear: string, targets: Array<{ branchId: string; targetAmount: number }>, authorId?: string | null) => Promise<boolean>;
   refreshOrgMembers: () => Promise<void>;
   updateCommission: (entryId: string, itemIdx: number, updates: { payoutPercentage?: number, commissionPercentage?: number, settlementStatus?: 'Not Settled' | 'Settled', settlementDate?: string }) => Promise<boolean>;
 }
 
 let globalSubscription: any = null;
 
-export const useDataStore = create<DataState>((set) => ({
+export const useDataStore = create<DataState>((set, get) => ({
   products: staticProducts.map(p => ({ ...p, business: 0 })),
   channels: staticChannels,
   branches: staticBranches,
@@ -328,9 +329,21 @@ export const useDataStore = create<DataState>((set) => ({
   deleteBranch: () => {},
   setBranchTarget: async (branchId, monthYear, targetAmount, authorId, productTargets) => {
       try {
+          const existing = get().branchTargets.find(t => t.branchId === branchId && t.monthYear === monthYear);
+          const resolvedProductTargets = productTargets !== undefined ? productTargets : existing?.productTargets;
+          const payload: Record<string, unknown> = {
+              branchId,
+              monthYear,
+              targetAmount,
+              authorId: authorId || null,
+          };
+          if (resolvedProductTargets !== undefined) {
+              payload.productTargets = resolvedProductTargets;
+          }
+
           // Attempt to upsert the target
           const { error } = await supabase.from('branch_targets').upsert(
-              { branchId, monthYear, targetAmount, authorId, productTargets },
+              payload,
               { onConflict: 'branchId,monthYear' }
           );
           if (error) {
@@ -343,15 +356,59 @@ export const useDataStore = create<DataState>((set) => ({
              const existingIndex = state.branchTargets.findIndex(t => t.branchId === branchId && t.monthYear === monthYear);
              if (existingIndex >= 0) {
                  const newTargets = [...state.branchTargets];
-                 newTargets[existingIndex] = { ...newTargets[existingIndex], targetAmount, productTargets };
+                 newTargets[existingIndex] = { ...newTargets[existingIndex], targetAmount, productTargets: resolvedProductTargets };
                  return { branchTargets: newTargets };
              } else {
-                 return { branchTargets: [...state.branchTargets, { branchId, monthYear, targetAmount, productTargets }] };
+                 return { branchTargets: [...state.branchTargets, { branchId, monthYear, targetAmount, productTargets: resolvedProductTargets }] };
              }
           });
           return true;
       } catch (e) {
           console.error("Exception setting branch target:", e);
+          return false;
+      }
+  },
+  setBranchTargetsBatch: async (monthYear, targets, authorId) => {
+      try {
+          const currentTargets = get().branchTargets;
+          const rows = targets.map(({ branchId, targetAmount }) => {
+              const existing = currentTargets.find(t => t.branchId === branchId && t.monthYear === monthYear);
+              const row: Record<string, unknown> = {
+                  branchId,
+                  monthYear,
+                  targetAmount,
+                  authorId: authorId || null,
+              };
+              if (existing?.productTargets !== undefined) {
+                  row.productTargets = existing.productTargets;
+              }
+              return row;
+          });
+
+          const { error } = await supabase.from('branch_targets').upsert(
+              rows,
+              { onConflict: 'branchId,monthYear' }
+          );
+          if (error) {
+              console.error("Error saving branch targets batch:", error);
+              return false;
+          }
+
+          set((state) => {
+              const nextTargets = [...state.branchTargets];
+              targets.forEach(({ branchId, targetAmount }) => {
+                  const idx = nextTargets.findIndex(t => t.branchId === branchId && t.monthYear === monthYear);
+                  if (idx >= 0) {
+                      nextTargets[idx] = { ...nextTargets[idx], targetAmount };
+                  } else {
+                      nextTargets.push({ branchId, monthYear, targetAmount });
+                  }
+              });
+              return { branchTargets: nextTargets };
+          });
+          return true;
+      } catch (e) {
+          console.error("Exception saving branch targets batch:", e);
           return false;
       }
   },
@@ -597,6 +654,13 @@ export const useDataStore = create<DataState>((set) => ({
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'consultants' },
+          async () => {
+            await refreshAllEntriesAndStats();
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'branch_targets' },
           async () => {
             await refreshAllEntriesAndStats();
           }

@@ -67,6 +67,14 @@ export function isSharjuAccount(email?: string | null): boolean {
   return (email || '').toLowerCase().trim() === 'sharjuthoudam@siroiforex.com';
 }
 
+export function isSurchandAccount(email?: string | null): boolean {
+  return (email || '').toLowerCase().trim() === 'surchanddsingh@siroiforex.com';
+}
+
+export function canManageBranchTargets(email?: string | null): boolean {
+  return isSharjuAccount(email) || isSurchandAccount(email);
+}
+
 export interface UserProfile {
   id: string;
   email: string;

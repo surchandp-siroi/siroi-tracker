@@ -1,14 +1,14 @@
 import * as React from "react";
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
+import { Popover as AriaPopover } from "react-aria-components";
+import type { PopoverProps as AriaPopoverProps } from "react-aria-components";
+import { MENU_POPOVER_SURFACE } from "@/components/base/dropdown/menu-styles";
+import { cx } from "@/utils/cx";
+import { useDismissOnOutsidePress } from "@/utils/use-dismiss-on-outside-press";
 
 interface PopoverContextType {
   open: boolean;
   setOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  triggerRef: React.RefObject<HTMLDivElement | null>;
 }
 
 const PopoverContext = React.createContext<PopoverContextType | null>(null);
@@ -42,31 +42,13 @@ export function PopoverTrigger({
 
   const containerRef = React.useRef<HTMLDivElement>(null);
 
-  React.useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(event.target as Node)
-      ) {
-        setOpen(false);
-      }
-    }
-
-    if (open) {
-      document.addEventListener("mousedown", handleClickOutside);
-    }
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-    };
-  }, [open, setOpen]);
-
   const childrenArray = React.Children.toArray(children);
   const triggerButton = childrenArray[0];
   const popoverContent = childrenArray.slice(1);
 
   return (
-    <PopoverContext.Provider value={{ open, setOpen }}>
-      <div ref={containerRef} className={cn("relative inline-block", className)}>
+    <PopoverContext.Provider value={{ open, setOpen, triggerRef: containerRef }}>
+      <div ref={containerRef} className={cx("relative inline-block", className)}>
         {React.isValidElement(triggerButton)
           ? React.cloneElement(triggerButton as React.ReactElement<any>, {
               onClick: (e: React.MouseEvent) => {
@@ -75,42 +57,79 @@ export function PopoverTrigger({
               },
             })
           : triggerButton}
-        {open && popoverContent}
+        {popoverContent}
       </div>
     </PopoverContext.Provider>
   );
 }
 
-export interface PopoverProps extends React.HTMLAttributes<HTMLDivElement> {
-  placement?: "bottom start" | "bottom end" | "bottom" | "top start" | "top end" | "top";
+export interface PopoverProps
+  extends Omit<React.HTMLAttributes<HTMLDivElement>, "children"> {
+  placement?: AriaPopoverProps["placement"];
+  offset?: number;
+  children: React.ReactNode;
 }
 
 export function Popover({
   className,
   placement = "bottom start",
+  offset = 6,
   children,
+  style,
   ...props
 }: PopoverProps) {
-  const placementClasses = {
-    "bottom start": "top-full left-0 mt-2 origin-top-left",
-    "bottom end": "top-full right-0 mt-2 origin-top-right",
-    bottom: "top-full left-1/2 -translate-x-1/2 mt-2 origin-top",
-    "top start": "bottom-full left-0 mb-2 origin-bottom-left",
-    "top end": "bottom-full right-0 mb-2 origin-bottom-right",
-    top: "bottom-full left-1/2 -translate-x-1/2 mb-2 origin-bottom",
-  };
+  const ctx = React.useContext(PopoverContext);
+  const popoverRef = React.useRef<HTMLElement>(null);
+
+  const dismiss = React.useCallback(() => {
+    ctx?.setOpen(false);
+  }, [ctx]);
+
+  const refs = React.useMemo(
+    () => (ctx ? [ctx.triggerRef, popoverRef] : [popoverRef]),
+    [ctx]
+  );
+
+  useDismissOnOutsidePress(Boolean(ctx?.open), dismiss, refs);
+
+  React.useEffect(() => {
+    if (!ctx?.open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        ctx.setOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [ctx]);
+
+  if (!ctx) return null;
 
   return (
-    <div
-      className={cn(
-        "absolute z-[9999] rounded-2xl bg-white dark:bg-background-primary-default border border-slate-200 dark:border-white/10 shadow-2xl overflow-hidden animate-in fade-in-0 zoom-in-95 duration-200",
-        placementClasses[placement] || placementClasses["bottom start"],
+    <AriaPopover
+      ref={popoverRef}
+      triggerRef={ctx.triggerRef}
+      isOpen={ctx.open}
+      onOpenChange={ctx.setOpen}
+      isNonModal
+      placement={placement}
+      offset={offset}
+      containerPadding={8}
+      style={style}
+      className={cx(
+        MENU_POPOVER_SURFACE,
+        "overflow-hidden ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-opacity motion-reduce:data-[entering]:scale-100 motion-reduce:data-[exiting]:scale-100 motion-reduce:data-[entering]:blur-none motion-reduce:data-[exiting]:blur-none",
         className
       )}
-      onClick={(e) => e.stopPropagation()}
-      {...props}
     >
-      {children}
-    </div>
+      <div
+        role="dialog"
+        onClick={(e) => e.stopPropagation()}
+        {...props}
+      >
+        {children}
+      </div>
+    </AriaPopover>
   );
 }

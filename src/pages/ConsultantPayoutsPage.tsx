@@ -273,33 +273,39 @@ export default function ConsultantPayoutsPage() {
   };
 
   const filteredItems = useMemo(() => {
-    let items = entries.flatMap((entry) =>
-      entry.items.map((item, itemIdx) => ({
-        ...item,
-        _uniqueId: `${entry.id}-${itemIdx}`,
-        _entryId: entry.id,
-        _itemIdx: itemIdx,
-        _entryDate: entry.entryDate,
-        _branchId: entry.branchId,
-      }))
-    );
+    let items = entries
+      .filter((entry) => !entry.recordType || entry.recordType === 'achievement')
+      .flatMap((entry) =>
+        entry.items.map((item, itemIdx) => ({
+          ...item,
+          _uniqueId: `${entry.id}-${itemIdx}`,
+          _entryId: entry.id,
+          _itemIdx: itemIdx,
+          _entryDate: entry.entryDate,
+          _branchId: entry.branchId,
+        }))
+      );
 
     // Only include rows where a consultant is mentioned
     items = items.filter((item) => item.consultantName?.trim() || item.consultantEmail?.trim());
 
-    // Exclude loan items that are missing an EMI date (payout settlement requires completed EMI date)
+    // Only include disbursed Loan items with a completed EMI date
     items = items.filter((item) => {
-      const isLoan = item.category === 'Loan' || (!item.category && item.product);
-      if (isLoan) {
-        const hasEmiDate = Boolean(item.emiDate && item.emiDate.trim() !== '' && item.emiDate !== '-');
-        return hasEmiDate;
-      }
-      return true;
+      const isLoan = item.category === 'Loan' || (!item.category && Boolean(item.product));
+      if (!isLoan) return false;
+
+      const isDisbursed = (item.fileStatus || '').trim().toLowerCase() === 'disbursed';
+      const hasEmiDate = Boolean(item.emiDate && item.emiDate.trim() !== '' && item.emiDate !== '-');
+      return isDisbursed && hasEmiDate;
     });
 
     if (filterMonth) {
       items = items.filter((item) => {
-        const dateToCheck = item.disbursedDate || item._entryDate;
+        const cleanDisbDate =
+          item.disbursedDate && item.disbursedDate.trim() !== '' && item.disbursedDate.trim() !== '-'
+            ? item.disbursedDate.trim()
+            : '';
+        const dateToCheck = cleanDisbDate || item._entryDate;
         return dateToCheck?.startsWith(filterMonth);
       });
     }

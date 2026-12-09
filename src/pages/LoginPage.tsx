@@ -2,20 +2,38 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuthStore, BRANCH_ACCOUNTS } from '@/store/useAuthStore';
 import { useDataStore } from '@/store/useDataStore';
 import { useNavigate, useLocation, Navigate } from 'react-router-dom';
-import { Button, Card, CardContent, CardHeader, Input } from '@/components/ui';
-import { MapPin, Loader2, AlertTriangle, Activity, Server, ShieldCheck, Phone, MessageSquare } from 'lucide-react';
+import { Button } from '@/components/ui';
+import { Chip } from '@/components/base/badges/chip';
+import { Button as BuiButton } from '@/components/base/buttons/button';
+import { Input as BuiInput } from '@/components/base/input/input';
+import { Label as BuiLabel } from '@/components/base/input/label';
+import { InputOtp } from '@/components/base/input-otp/input-otp';
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from '@/components/base/segmented-control/segmented-control';
+import { Select, SelectItem } from '@/components/base/select/select';
+import {
+  RiLockPasswordLine,
+  RiMailLine,
+  RiMessage2Line,
+  RiSmartphoneLine,
+  RiWhatsappLine,
+} from '@remixicon/react';
+import { Loader2, AlertTriangle } from 'lucide-react';
 import { LogoIcon } from '@/components/LogoIcon';
 import { DottedMap } from "@/components/magicui/dotted-map";
 import type { Marker } from "@/components/magicui/dotted-map";
 import { Capacitor } from '@capacitor/core';
 import { MOBILE_SMS_USERS } from '@/utils/authConstants';
 
-const maskPhoneNumber = (phone: string) => {
-  if (phone.length < 10) return phone;
+const parseMaskedPhone = (phone: string): { masked: string; badge?: string } => {
+  if (phone.length < 10) return { masked: phone };
   const countryCode = phone.slice(0, phone.length - 10);
   const last4 = phone.slice(-4);
-  if (phone.endsWith('4547')) return `Developer (${countryCode} ****** ${last4})`;
-  return `${countryCode} ****** ${last4}`;
+  const masked = `${countryCode} ****** ${last4}`;
+  if (phone.endsWith('4547')) return { masked, badge: 'Developer' };
+  return { masked };
 };
 
 const mapMarkers: Marker[] = [
@@ -401,168 +419,191 @@ export default function LoginPage() {
                   </button>
               </div>
 
-              <form onSubmit={handleLogin} className="text-left mb-8">
-                 <div className="mb-5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">Institutional Email</label>
-                    <Input 
-                        type="email" 
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="name@siroiforex.com"
-                        required
-                        disabled={!isMobile || (otpSent && effectiveLoginMode === 'otp')}
-                        className="h-11"
-                    />
-                 </div>
+              <form onSubmit={handleLogin} className="text-start mb-8 flex flex-col gap-5">
+                 <BuiInput
+                   label="Institutional Email"
+                   type="email"
+                   value={email}
+                   onChange={setEmail}
+                   placeholder="name@siroiforex.com"
+                   leadingIcon={RiMailLine}
+                   autoComplete="email"
+                   isRequired
+                   isDisabled={!isMobile || (otpSent && effectiveLoginMode === 'otp')}
+                   fieldClassName="h-11 px-3 rounded-xl"
+                 />
 
                  {isSmsUser && !otpSent && (
-                   <div className="mb-5">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">Delivery Channel</label>
-                      <div className="grid grid-cols-2 gap-2 mb-4">
-                        <button
-                          type="button"
-                          onClick={() => setDeliveryChannel('whatsapp')}
-                          disabled={isLoading}
-                          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
-                            deliveryChannel === 'whatsapp'
-                              ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 shadow-sm'
-                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                          }`}
+                   <div className="flex flex-col gap-4">
+                      <div className="flex flex-col gap-1.5">
+                        <BuiLabel>Delivery Channel</BuiLabel>
+                        <SegmentedControl
+                          aria-label="Delivery Channel"
+                          className="w-full"
+                          isDisabled={isLoading}
+                          selectedKeys={new Set([deliveryChannel])}
+                          onSelectionChange={(keys) => {
+                            const next = [...keys][0];
+                            if (next === 'whatsapp' || next === 'sms') {
+                              setDeliveryChannel(next);
+                            }
+                          }}
                         >
-                          <MessageSquare className="w-4 h-4 text-emerald-500" />
-                          WhatsApp
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeliveryChannel('sms')}
-                          disabled={isLoading}
-                          className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition-all ${
-                            deliveryChannel === 'sms'
-                              ? 'border-accent-500 bg-accent-50 dark:bg-accent-500/10 text-accent-600 dark:text-accent-400 shadow-sm'
-                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                          }`}
-                        >
-                          <Phone className="w-4 h-4 text-accent-500" />
-                          SMS
-                        </button>
+                          <SegmentedControlItem
+                            id="whatsapp"
+                            className="flex-1 justify-center py-2"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <RiWhatsappLine
+                                className="size-4 shrink-0 text-status-lime-text"
+                                aria-hidden
+                              />
+                              <span>WhatsApp</span>
+                            </span>
+                          </SegmentedControlItem>
+                          <SegmentedControlItem
+                            id="sms"
+                            className="flex-1 justify-center py-2"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <RiMessage2Line
+                                className="size-4 shrink-0 text-foreground-icon-secondary"
+                                aria-hidden
+                              />
+                              <span>SMS</span>
+                            </span>
+                          </SegmentedControlItem>
+                        </SegmentedControl>
                       </div>
 
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-3 block">Select Device for OTP</label>
-                      <div className="flex flex-col gap-2.5">
-                        {availablePhones.map((phone) => (
-                           <button
-                             type="button"
-                             key={phone}
-                             onClick={() => setSelectedPhone(phone)}
-                             disabled={isLoading || (otpSent && effectiveLoginMode === 'otp')}
-                             className={`flex items-center gap-3 p-3.5 rounded-xl border transition-all ${
-                               selectedPhone === phone 
-                               ? 'border-accent-500 bg-accent-50 dark:bg-accent-500/10 shadow-sm' 
-                               : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 hover:border-accent-400 dark:hover:border-accent-700/50 hover:bg-slate-50 dark:hover:bg-slate-800'
-                             }`}
-                           >
-                              <div className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                                selectedPhone === phone 
-                                ? 'border-accent-600 dark:border-accent-400' 
-                                : 'border-slate-300 dark:border-slate-600'
-                              }`}>
-                                 {selectedPhone === phone && <div className="w-2 h-2 rounded-full bg-accent-600 dark:bg-accent-400" />}
-                              </div>
-                              <Phone className={`w-4 h-4 ${
-                                selectedPhone === phone ? 'text-accent-600 dark:text-accent-400' : 'text-slate-400'
-                              }`} />
-                              <span className={`text-sm font-medium tracking-wide ${
-                                selectedPhone === phone 
-                                ? 'text-accent-700 dark:text-accent-300' 
-                                : 'text-slate-700 dark:text-slate-300'
-                              }`}>
-                                {maskPhoneNumber(phone)}
+                      <Select
+                        label="Select Device for OTP"
+                        placeholder="Choose a verified phone number"
+                        selectedKey={selectedPhone}
+                        onSelectionChange={(key) => setSelectedPhone(String(key))}
+                        isDisabled={isLoading || (otpSent && effectiveLoginMode === 'otp')}
+                        triggerClassName="h-11 rounded-xl px-3"
+                        popoverClassName="z-[9999]"
+                      >
+                        {availablePhones.map((phone) => {
+                          const { masked, badge } = parseMaskedPhone(phone);
+                          return (
+                            <SelectItem
+                              key={phone}
+                              id={phone}
+                              textValue={badge ? `${masked} (${badge})` : masked}
+                            >
+                              <span className="inline-flex items-center gap-2">
+                                <RiSmartphoneLine
+                                  className="size-4 shrink-0 text-foreground-icon-secondary"
+                                  aria-hidden
+                                />
+                                <bdi
+                                  dir="ltr"
+                                  className="font-mono text-body-medium tabular-nums text-text-primary"
+                                >
+                                  {masked}
+                                </bdi>
+                                {badge && (
+                                  <Chip variant="subtle" color="neutral">
+                                    {badge}
+                                  </Chip>
+                                )}
                               </span>
-                           </button>
-                        ))}
-                      </div>
+                            </SelectItem>
+                          );
+                        })}
+                      </Select>
                    </div>
                  )}
 
-                  <div 
-                    className="transition-all duration-500 ease-[cubic-bezier(0.25,1,0.5,1)] overflow-hidden"
-                    style={{
-                       maxHeight: (effectiveLoginMode === 'password' || (effectiveLoginMode === 'otp' && otpSent)) ? '140px' : '0px',
-                       opacity: (effectiveLoginMode === 'password' || (effectiveLoginMode === 'otp' && otpSent)) ? 1 : 0,
-                       marginBottom: (effectiveLoginMode === 'password' || (effectiveLoginMode === 'otp' && otpSent)) ? '20px' : '0px',
-                    }}
-                 >
-                     {effectiveLoginMode === 'password' ? (
-                       <div>
-                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">Password</label>
-                          <Input 
-                              type="password" 
-                              value={password}
-                              onChange={(e) => setPassword(e.target.value)}
-                              placeholder="Enter your password"
-                              required={effectiveLoginMode === 'password'}
-                              className="h-11"
-                          />
-                       </div>
-                     ) : (
-                       <div>
-                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">6-Digit OTP</label>
-                          <Input 
-                              type="text" 
-                              value={otp}
-                              onChange={(e) => setOtp(e.target.value)}
-                              placeholder={isSmsUser ? "Enter the OTP sent to your phone" : "Enter the OTP from your email"}
-                              maxLength={6}
-                              required={effectiveLoginMode === 'otp' && otpSent}
-                              autoComplete="one-time-code"
-                              inputMode="numeric"
-                              className="h-11 font-mono tracking-widest text-center"
+                  {(effectiveLoginMode === 'password' || (effectiveLoginMode === 'otp' && otpSent)) && (
+                    <div className="flex flex-col gap-2">
+                      {effectiveLoginMode === 'password' ? (
+                        <BuiInput
+                          label="Password"
+                          type="password"
+                          value={password}
+                          onChange={setPassword}
+                          placeholder="Enter your password"
+                          leadingIcon={RiLockPasswordLine}
+                          autoComplete="current-password"
+                          isRequired
+                          fieldClassName="h-11 px-3 rounded-xl"
+                        />
+                      ) : (
+                        <div className="flex flex-col gap-2">
+                          <BuiLabel isRequired>6-Digit OTP</BuiLabel>
+                          <InputOtp
+                            value={otp}
+                            onChange={setOtp}
+                            length={6}
+                            groupEvery={3}
+                            isDisabled={isLoading}
+                            isInvalid={Boolean(error)}
+                            aria-label="6-Digit OTP"
+                            className="w-full justify-between gap-1.5 [&_input]:size-10 sm:[&_input]:size-12"
                           />
                           {otpSent && effectiveLoginMode === 'otp' && (
-                             <div className="flex justify-between items-center mt-3 px-1">
-                                <div className="flex items-center gap-2">
-                                  <div className="relative flex items-center justify-center w-5 h-5">
-                                     <svg className="w-5 h-5 -rotate-90 transform" viewBox="0 0 36 36">
-                                        <path className="text-slate-200 dark:text-slate-800" strokeWidth="4" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                                        <path className="text-accent-500 transition-all duration-1000 ease-linear" strokeDasharray={`${(timeLeft/60)*100}, 100`} strokeWidth="4" strokeLinecap="round" stroke="currentColor" fill="none" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831" />
-                                     </svg>
-                                     <span className="absolute text-[8px] font-bold text-slate-600 dark:text-slate-400">{timeLeft}</span>
-                                  </div>
-                                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                                     {timeLeft > 0 ? `Resend in ${timeLeft}s` : 'Resend available'}
+                            <div className="mt-1 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <div className="relative flex size-5 items-center justify-center">
+                                  <svg className="size-5 -rotate-90" viewBox="0 0 36 36" aria-hidden>
+                                    <path
+                                      className="text-border-button-default"
+                                      strokeWidth="4"
+                                      stroke="currentColor"
+                                      fill="none"
+                                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                                    />
+                                    <path
+                                      className="text-accent-500 transition-[stroke-dasharray] duration-1000 ease-linear"
+                                      strokeDasharray={`${(timeLeft / 60) * 100}, 100`}
+                                      strokeWidth="4"
+                                      strokeLinecap="round"
+                                      stroke="currentColor"
+                                      fill="none"
+                                      d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
+                                    />
+                                  </svg>
+                                  <span className="absolute text-[8px] font-semibold tabular-nums text-text-secondary">
+                                    {timeLeft}
                                   </span>
                                 </div>
-                                <button
-                                   type="button"
-                                   onClick={handleResend}
-                                   disabled={timeLeft > 0 || isLoading}
-                                   className={`text-[11px] font-semibold px-2.5 py-1 rounded-md transition-all ${timeLeft > 0 ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed' : 'bg-accent-50 dark:bg-accent-500/10 text-accent-600 dark:text-accent-400 hover:bg-accent-100 dark:hover:bg-accent-500/20 active:scale-95'}`}
-                                >
-                                   Resend OTP
-                                </button>
-                             </div>
+                                <span className="text-caption-1-medium text-text-secondary tabular-nums">
+                                  {timeLeft > 0 ? `Resend in ${timeLeft}s` : 'Resend available'}
+                                </span>
+                              </div>
+                              <BuiButton
+                                type="button"
+                                variant="secondary"
+                                size="xs"
+                                onClick={handleResend}
+                                disabled={timeLeft > 0 || isLoading}
+                              >
+                                Resend OTP
+                              </BuiButton>
+                            </div>
                           )}
-                       </div>
-                     )}
-                 </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                  {!hideLocation && (
-                 <div className="mb-5">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2 block">Active Location</label>
-                    <select 
-                        className="flex h-11 w-full rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-3 py-2 text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-600 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-50 appearance-none"
-                        value={location}
-                        onChange={e => setLocation(e.target.value)}
-                        required={!hideLocation}
-                        disabled={otpSent && effectiveLoginMode === 'otp'}
-                    >
-                        {branches.map(branch => (
-                            <option key={branch.id} value={branch.name} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                                {branch.name}
-                            </option>
-                        ))}
-                    </select>
-                 </div>
+                   <Select
+                     label="Active Location"
+                     selectedKey={location}
+                     onSelectionChange={(k) => setLocation(String(k))}
+                     isDisabled={otpSent && effectiveLoginMode === 'otp'}
+                     triggerClassName="h-11 rounded-xl px-3"
+                   >
+                     {branches.map((branch) => (
+                       <SelectItem key={branch.id} id={branch.name} textValue={branch.name}>
+                         {branch.name}
+                       </SelectItem>
+                     ))}
+                   </Select>
                  )}
 
                   <Button type="submit" variant="primary" size="large" className="w-full h-11 text-headline-medium shadow-xs" disabled={isLoading}>

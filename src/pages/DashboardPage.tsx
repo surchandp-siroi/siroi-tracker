@@ -1,6 +1,10 @@
 import { useDataStore, filterEntriesForViewer } from '@/store/useDataStore';
-import { useAuthStore, INITIAL_AUTHORIZED_USERS, isSharjuAccount } from '@/store/useAuthStore';
+import { useAuthStore, INITIAL_AUTHORIZED_USERS, isSharjuAccount, canManageBranchTargets } from '@/store/useAuthStore';
+import { Focusable } from 'react-aria-components';
 import { Button as BuiButton } from '@/components/base/buttons/button';
+import { IconButton } from '@/components/base/buttons/icon-button';
+import { Tooltip, TooltipTrigger } from '@/components/base/tooltip/tooltip';
+import { BranchTargetsModal, type BranchTargetRowMeta } from '@/components/BranchTargetsModal';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, Input } from '@/components/ui';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, AreaChart, Area } from 'recharts';
@@ -240,7 +244,7 @@ const BranchFlipCard = ({ branch, productsList, productColors, branchColor }: an
 };
 
 export default function DashboardOverview() {
-  const { products, channels, branches, entries, branchTargets, setBranchTarget, hiddenConsultantLookup } = useDataStore();
+  const { products, channels, branches, entries, branchTargets, setBranchTarget, setBranchTargetsBatch, hiddenConsultantLookup } = useDataStore();
   const {
     user,
     authorizedUsers,
@@ -284,6 +288,7 @@ export default function DashboardOverview() {
       user?.email?.toLowerCase() || ''
     );
   const isSharju = isSharjuAccount(user?.email);
+  const canSetBranchTargets = canManageBranchTargets(user?.email);
   const isRealManager = user?.role === 'manager';
 
   // Effective manager scoping: active if manager user OR admin previewing manager perspective
@@ -307,6 +312,7 @@ export default function DashboardOverview() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   });
   const [showTargetLeaders, setShowTargetLeaders] = useState(false);
+  const [branchTargetsModalOpen, setBranchTargetsModalOpen] = useState(false);
   const [productTargetModal, setProductTargetModal] = useState<{
     isOpen: boolean;
     branchId: string;
@@ -1143,14 +1149,17 @@ export default function DashboardOverview() {
           ];
 
           let branchData = branches.filter(b => user?.role === 'admin' || b.id === user?.branchId).map(b => {
-            const targetAmt = branchTargets.find(t => t.branchId === b.id && t.monthYear === targetMonthStr)?.targetAmount || 0;
+            const targetAmt = Number(branchTargets.find(t => t.branchId === b.id && t.monthYear === targetMonthStr)?.targetAmount) || 0;
             let achSum = 0;
             validEntries.forEach(e => {
               if (e.branchId !== b.id) return;
               const isAch = !e.recordType || e.recordType === 'achievement';
               if (!isAch) return;
-              const ed = new Date(e.entryDate);
-              if (ed.getMonth() === tMonth && ed.getFullYear() === tYear) {
+              const matchesMonth = e.entryDate?.startsWith(targetMonthStr) || (() => {
+                const ed = new Date(e.entryDate);
+                return !isNaN(ed.getTime()) && ed.getMonth() === tMonth && ed.getFullYear() === tYear;
+              })();
+              if (matchesMonth) {
                 e.items.forEach(i => { achSum += (Number(i.disbursedAmount) || 0) });
               }
             });
@@ -1179,10 +1188,26 @@ export default function DashboardOverview() {
             };
           });
 
-          const totalTargets = branchStages.reduce((sum, s) => sum + s.value, 0);
+          const configuredTotalTargets = branchData.reduce((sum, b) => sum + b.targetAmt, 0);
           const totalAchieved = branchData.reduce((sum, b) => sum + b.achSum, 0);
-          const delta = totalTargets > 0 ? (totalAchieved - totalTargets) / totalTargets : undefined;
+          const headlineTarget = configuredTotalTargets > 0 ? configuredTotalTargets : totalAchieved;
+          const delta =
+            configuredTotalTargets > 0
+              ? (totalAchieved - configuredTotalTargets) / configuredTotalTargets
+              : totalAchieved > 0
+                ? 0
+                : undefined;
           const formatCurrency = (val: number) => `₹${val.toLocaleString('en-IN')}`;
+
+          const modalBranches: BranchTargetRowMeta[] = branchData.map((b, i) => {
+            const tone = BRANCH_RADIAL_MAP[b.name] || FALLBACK_RADIAL_TONES[i % FALLBACK_RADIAL_TONES.length];
+            return {
+              id: b.id,
+              name: b.name,
+              shortLabel: BRANCH_SHORT_LABELS[b.name] || b.name.slice(0, 3).toUpperCase(),
+              color: tone.color,
+            };
+          });
 
           const handleStageClick = (stage: StageBar) => {
             const b = branchData.find((x) => x.name === stage.label);
@@ -1204,19 +1229,48 @@ export default function DashboardOverview() {
             setModalTargetInputs(initialInputs);
           };
 
+          const targetHeaderAction = canSetBranchTargets ? (
+            <TooltipTrigger delay={150}>
+              <Focusable>
+                <IconButton
+                  icon={RiAddLine}
+                  size="small"
+                  aria-label="Set monthly branch targets"
+                  onClick={() => setBranchTargetsModalOpen(true)}
+                />
+              </Focusable>
+              <Tooltip size="md">Set monthly branch targets</Tooltip>
+            </TooltipTrigger>
+          ) : undefined;
+
           return (
-            <StageBarsCard
-              title="Branch Targets"
-              stages={branchStages}
-              headline={totalTargets}
-              delta={delta}
-              format={formatCurrency}
-              minimal={true}
-              showIcons={false}
-              showTiles={false}
-              className="h-[329px] w-full lg:w-[340px] shrink-0"
-              onStageClick={handleStageClick}
-            />
+            <>
+              <StageBarsCard
+                title="Branch Targets"
+                stages={branchStages}
+                headline={headlineTarget}
+                delta={delta}
+                format={formatCurrency}
+                minimal={true}
+                showIcons={false}
+                showTiles={false}
+                className="h-[329px] w-full lg:w-[340px] shrink-0"
+                headerAction={targetHeaderAction}
+                onStageClick={handleStageClick}
+              />
+              {canSetBranchTargets && (
+                <BranchTargetsModal
+                  isOpen={branchTargetsModalOpen}
+                  onOpenChange={setBranchTargetsModalOpen}
+                  monthYear={targetMonthStr}
+                  onMonthChange={setTargetMonthStr}
+                  branches={modalBranches}
+                  branchTargets={branchTargets}
+                  entries={validEntries}
+                  onSave={(month, items) => setBranchTargetsBatch(month, items, user?.id)}
+                />
+              )}
+            </>
           );
         })()}
 
