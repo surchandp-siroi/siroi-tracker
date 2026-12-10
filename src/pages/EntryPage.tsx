@@ -420,10 +420,10 @@ export default function DataEntryTerminal() {
     const daysRemaining = Math.max(0, 60 - daysSinceCreation);
 
     const isSharju = isSharjuAccount(user?.email);
-    const isBackdoor = isSharju;
+    const isExecutive = user?.email?.toLowerCase().trim() === 'executive@siroiforex.com';
+    const isBackdoor = isSharju || isExecutive;
     const activeBranchId = isBackdoor ? adminSelectedBranch : user?.branchId;
-    const isExecutive = false;
-    const isExecutiveOverride = false;
+    const isExecutiveOverride = hasExistingEntry && isExecutive;
     const isMIS = user?.email?.toLowerCase().startsWith('mis.');
 
     // Projection logic
@@ -616,18 +616,18 @@ export default function DataEntryTerminal() {
             navigate('/');
             return;
         }
-        if (isInitialized && user && !isSharju && !isMIS) {
+        if (isInitialized && user && !isSharju && !isExecutive && !isMIS) {
             navigate('/dashboard', { replace: true });
             return;
         }
-        // Auto-select first branch for Sharju
+        // Auto-select first branch for Sharju / Executive
         if (isBackdoor && branches.length > 0 && !adminSelectedBranch) {
             const available = branches.filter(b => b.name !== 'HO' && b.name !== 'Test Branch');
             if (available.length > 0) {
                 setAdminSelectedBranch(available[0].id);
             }
         }
-    }, [user, isInitialized, navigate, branches, adminSelectedBranch, isBackdoor, isSharju, isMIS]);
+    }, [user, isInitialized, navigate, branches, adminSelectedBranch, isBackdoor, isSharju, isExecutive, isMIS]);
 
     // Invalidate entry cache if consultant visibility flags change
     useEffect(() => {
@@ -2032,7 +2032,7 @@ export default function DataEntryTerminal() {
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {isSharju && (
+                    {(isSharju || isExecutive) && (
                         <BuiButton
                             variant="primary"
                             size="small"

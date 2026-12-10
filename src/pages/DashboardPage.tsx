@@ -288,6 +288,7 @@ export default function DashboardOverview() {
       user?.email?.toLowerCase() || ''
     );
   const isSharju = isSharjuAccount(user?.email);
+  const isExecutive = user?.email?.toLowerCase().trim() === 'executive@siroiforex.com';
   const canSetBranchTargets = canManageBranchTargets(user?.email);
   const isRealManager = user?.role === 'manager';
 
@@ -1040,7 +1041,7 @@ export default function DashboardOverview() {
           </p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          {isSharju && (
+          {(isSharju || isExecutive) && (
             <>
               <BuiButton
                 variant="primary"
