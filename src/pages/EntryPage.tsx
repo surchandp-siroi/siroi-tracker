@@ -342,6 +342,8 @@ export default function DataEntryTerminal() {
     }, []);
 
     const fetchCache = useRef<Record<string, any>>({});
+    const fetchSeqRef = useRef<number>(0);
+    const loadedContextKeyRef = useRef<string | null>(null);
     const [fetchError, setFetchError] = useState(false);
 
     const [metricCategory, setMetricCategory] = useState<string>('All');
@@ -642,15 +644,19 @@ export default function DataEntryTerminal() {
     useEffect(() => {
         if (!activeBranchId) return;
 
+        let isCancelled = false;
+        const reqId = ++fetchSeqRef.current;
+
         const cacheKey = dateSelectionType === 'single'
             ? `${activeBranchId}_${dateStr}_${entryMode}`
             : `${activeBranchId}_${startDateStr}_${endDateStr}_${entryMode}`;
 
         const fetchContext = async () => {
+            loadedContextKeyRef.current = null;
             setIsLoadingExisting(true);
             setHasExistingEntry(false);
             setFetchError(false);
-            setItems([]); // Clear items immediately when branch changes to prevent stale UI
+            setItems([]); // Clear items immediately when branch/date changes to prevent stale UI
 
             try {
                 // Get branch info
@@ -690,6 +696,7 @@ export default function DataEntryTerminal() {
                         setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
                     }
 
+                    loadedContextKeyRef.current = cacheKey;
                     setIsLoadingExisting(false);
                     return;
                 }
@@ -719,13 +726,20 @@ export default function DataEntryTerminal() {
 
                 const { data: snap } = await Promise.race([fetchPromise, timeoutPromise]) as any;
 
+                // Ignore stale responses if the user switched branch/date/mode before this query completed
+                if (isCancelled || reqId !== fetchSeqRef.current) return;
+
                 if (snap && snap.length > 0) {
                     if (dateSelectionType === 'single') {
                         const achievementData = snap.find((e: any) => !e.recordType || e.recordType === 'achievement');
                         const projectionData = snap.find((e: any) => e.recordType === 'projection');
 
                         if (achievementData) {
-                            const rawNormItems = (achievementData.items || []).map(normalizeItem);
+                            const rawNormItems = (achievementData.items || []).map((it: any) => normalizeItem({
+                                ...it,
+                                _entryId: achievementData.id,
+                                _entryDate: achievementData.entryDate,
+                            }));
                             const visibleNormItems = isSharju
                                 ? rawNormItems
                                 : rawNormItems.filter((it: any) => !isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup));
@@ -818,16 +832,25 @@ export default function DataEntryTerminal() {
                     setLodgedProjectionAmount(0);
                     setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
                 }
+
+                loadedContextKeyRef.current = cacheKey;
             } catch (err: any) {
+                if (isCancelled || reqId !== fetchSeqRef.current) return;
                 console.error("Failed to load context", err);
                 if (err.message === 'TIMEOUT') {
                     setFetchError(true);
                 }
             } finally {
-                setIsLoadingExisting(false);
+                if (!isCancelled && reqId === fetchSeqRef.current) {
+                    setIsLoadingExisting(false);
+                }
             }
         };
         fetchContext();
+
+        return () => {
+            isCancelled = true;
+        };
     }, [activeBranchId, dateStr, startDateStr, endDateStr, dateSelectionType, entryMode, branches, refreshTrigger]);
 
     const processFile = async (file: File) => {
@@ -1263,10 +1286,30 @@ export default function DataEntryTerminal() {
         // Immediately clear in-memory cache to prevent stale restoration
         fetchCache.current = {};
 
+        const stripMeta = (it: any) => {
+            const { _entryId, _entryDate, _isSessionEditing, ...rest } = it;
+            return rest;
+        };
+
         // If single mode and entry was already lodged in database, update or delete it directly
         if (dateSelectionType === 'single' && hasExistingEntry && currentEntryId) {
             try {
-                if (remaining.length === 0) {
+                let preservedHiddenItems: any[] = [];
+                if (!isSharju) {
+                    const { data: dbRow } = await supabase
+                        .from('entries')
+                        .select('items')
+                        .eq('id', currentEntryId)
+                        .maybeSingle();
+                    if (dbRow?.items && Array.isArray(dbRow.items)) {
+                        preservedHiddenItems = dbRow.items.filter((it: any) =>
+                            isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                        );
+                    }
+                }
+
+                const combinedItems = [...remaining.map(stripMeta), ...preservedHiddenItems];
+                if (combinedItems.length === 0) {
                     const { error: delErr } = await supabase
                         .from('entries')
                         .delete()
@@ -1277,12 +1320,15 @@ export default function DataEntryTerminal() {
                     setEntryCreatedAt(null);
                     setSuccess("Record removed from database.");
                 } else {
-                    const newTotal = remaining.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+                    const newTotal = combinedItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
                     const { error: updErr } = await supabase
                         .from('entries')
-                        .update({ items: remaining, totalAmount: newTotal })
+                        .update({ items: combinedItems, totalAmount: newTotal })
                         .eq('id', currentEntryId);
                     if (updErr) throw updErr;
+                    if (remaining.length === 0 && !isSharju) {
+                        setHasExistingEntry(false);
+                    }
                     setSuccess("Line item deleted and saved.");
                 }
                 setRefreshTrigger(p => p + 1);
@@ -1293,18 +1339,28 @@ export default function DataEntryTerminal() {
         } else if (dateSelectionType === 'range' && (removedItem as any)?._entryId) {
             // In range mode, immediately sync the specific entry that held this item
             const targetEntryId = (removedItem as any)._entryId;
-            const targetDate = removedItem.date || (removedItem as any)._entryDate;
-            const remainingForThisDate = remaining.filter(it => (it.date || (it as any)._entryDate) === targetDate);
+            const remainingForThisEntry = remaining.filter(it => (it as any)._entryId === targetEntryId);
             try {
-                if (remainingForThisDate.length === 0) {
+                let preservedHiddenItems: any[] = [];
+                if (!isSharju) {
+                    const { data: dbRow } = await supabase
+                        .from('entries')
+                        .select('items')
+                        .eq('id', targetEntryId)
+                        .maybeSingle();
+                    if (dbRow?.items && Array.isArray(dbRow.items)) {
+                        preservedHiddenItems = dbRow.items.filter((it: any) =>
+                            isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                        );
+                    }
+                }
+
+                const combinedItems = [...remainingForThisEntry.map(stripMeta), ...preservedHiddenItems];
+                if (combinedItems.length === 0) {
                     await supabase.from('entries').delete().eq('id', targetEntryId);
                 } else {
-                    const total = remainingForThisDate.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
-                    const cleanItems = remainingForThisDate.map(it => {
-                        const { _entryId, _entryDate, ...rest } = it as any;
-                        return rest;
-                    });
-                    await supabase.from('entries').update({ items: cleanItems, totalAmount: total }).eq('id', targetEntryId);
+                    const total = combinedItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+                    await supabase.from('entries').update({ items: combinedItems, totalAmount: total }).eq('id', targetEntryId);
                 }
                 setSuccess("Line item deleted from date range.");
                 setRefreshTrigger(p => p + 1);
@@ -1348,6 +1404,14 @@ export default function DataEntryTerminal() {
         }
         if (!activeBranchId) {
             setError("You do not have a branch assigned yet. Contact Administrator.");
+            return;
+        }
+
+        const expectedContextKey = dateSelectionType === 'single'
+            ? `${activeBranchId}_${dateStr}_${entryMode}`
+            : `${activeBranchId}_${startDateStr}_${endDateStr}_${entryMode}`;
+        if (isLoadingExisting || loadedContextKeyRef.current !== expectedContextKey) {
+            setError("Data for the selected date is still loading. Please wait a moment and try again.");
             return;
         }
 
@@ -1590,28 +1654,9 @@ export default function DataEntryTerminal() {
                     }
                 }
 
-                // If an existing entry in this date range no longer has visible items, preserve hidden items or remove
-                for (const ex of achievementEntries) {
-                    if (!handledEntryIds.has(ex.id)) {
-                        const preservedHidden = isSharju
-                            ? []
-                            : ((ex.items || []) as any[]).filter((it: any) =>
-                                isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
-                            );
-                        if (preservedHidden.length > 0) {
-                            const hiddenTotal = preservedHidden.reduce((sum: number, it: any) => sum + (Number(it.amount) || 0), 0);
-                            await supabase
-                                .from('entries')
-                                .update({ items: preservedHidden, totalAmount: hiddenTotal })
-                                .eq('id', ex.id);
-                        } else {
-                            await supabase
-                                .from('entries')
-                                .delete()
-                                .eq('id', ex.id);
-                        }
-                    }
-                }
+                // Range Mode intentionally ONLY upserts dates present in `dateGroups`.
+                // Never silently delete untouched dates in the range during Save; explicit deletions are
+                // handled per-item in `handleRemoveItem` and per-selection in `handleDelete`.
             }
 
             fetchCache.current = {};
@@ -1724,7 +1769,7 @@ export default function DataEntryTerminal() {
     };
 
     const handleDelete = async () => {
-        if (!currentEntryId) return;
+        if (!currentEntryId && dateSelectionType === 'single') return;
 
         setIsDeleting(true);
         setError('');
@@ -1743,52 +1788,110 @@ export default function DataEntryTerminal() {
             // Immediately clear in-memory cache to prevent stale re-render
             fetchCache.current = {};
 
-            let preservedHiddenItems: any[] = [];
-            if (!isSharju) {
-                const { data: dbRow } = await supabase
-                    .from('entries')
-                    .select('items')
-                    .eq('id', currentEntryId)
-                    .maybeSingle();
-                if (dbRow?.items && Array.isArray(dbRow.items)) {
-                    preservedHiddenItems = dbRow.items.filter((it: any) =>
-                        isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
-                    );
-                }
-            }
+            const stripMeta = (it: any) => {
+                const { _entryId, _entryDate, _isSessionEditing, ...rest } = it;
+                return rest;
+            };
 
-            if (selectedCount === totalCount && preservedHiddenItems.length === 0) {
-                // Delete entire entry
-                const { error: deleteError } = await supabase
-                    .from('entries')
-                    .delete()
-                    .eq('id', currentEntryId);
+            if (dateSelectionType === 'range') {
+                // Group affected entries by their own `_entryId` so deleting in Range Mode never merges/overwrites another day
+                const affectedEntryIds = new Set<string>();
+                items.forEach((it, idx) => {
+                    if (selectedDeleteIndices.has(idx) && (it as any)._entryId) {
+                        affectedEntryIds.add((it as any)._entryId);
+                    }
+                });
 
-                if (deleteError) throw new Error(deleteError.message);
-
-                setSuccess("Entire record permanently deleted.");
-                setHasExistingEntry(false);
-                setItems([]);
-                setCurrentEntryId(null);
-                setEntryCreatedAt(null);
-                setSmartPrompt('');
-            } else {
-                // Delete selected line items only — update the entry with remaining + preserved hidden items
                 const remainingVisibleItems = items.filter((_, idx) => !selectedDeleteIndices.has(idx));
-                const combinedItems = [...remainingVisibleItems, ...preservedHiddenItems];
-                const newTotal = combinedItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
-                const { error: updateError } = await supabase
-                    .from('entries')
-                    .update({ items: combinedItems, totalAmount: newTotal })
-                    .eq('id', currentEntryId);
+                for (const entryId of affectedEntryIds) {
+                    const remainingForEntry = remainingVisibleItems.filter(it => (it as any)._entryId === entryId);
+                    let preservedHiddenItems: any[] = [];
+                    if (!isSharju) {
+                        const { data: dbRow } = await supabase
+                            .from('entries')
+                            .select('items')
+                            .eq('id', entryId)
+                            .maybeSingle();
+                        if (dbRow?.items && Array.isArray(dbRow.items)) {
+                            preservedHiddenItems = dbRow.items.filter((it: any) =>
+                                isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                            );
+                        }
+                    }
 
-                if (updateError) throw new Error(updateError.message);
+                    const combinedItems = [...remainingForEntry.map(stripMeta), ...preservedHiddenItems];
+                    if (combinedItems.length === 0) {
+                        const { error: deleteError } = await supabase
+                            .from('entries')
+                            .delete()
+                            .eq('id', entryId);
+                        if (deleteError) throw new Error(deleteError.message);
+                    } else {
+                        const newTotal = combinedItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+                        const { error: updateError } = await supabase
+                            .from('entries')
+                            .update({ items: combinedItems, totalAmount: newTotal })
+                            .eq('id', entryId);
+                        if (updateError) throw new Error(updateError.message);
+                    }
+                }
 
-                setSuccess(`${selectedCount} line item${selectedCount > 1 ? 's' : ''} permanently deleted. ${remainingVisibleItems.length} remaining.`);
                 setItems(remainingVisibleItems);
-                if (remainingVisibleItems.length === 0 && !isSharju) {
+                if (remainingVisibleItems.length === 0) {
                     setHasExistingEntry(false);
+                    setCurrentEntryId(null);
+                    setEntryCreatedAt(null);
+                }
+                setSuccess(`${selectedCount} line item${selectedCount > 1 ? 's' : ''} permanently deleted. ${remainingVisibleItems.length} remaining.`);
+            } else {
+                let preservedHiddenItems: any[] = [];
+                if (!isSharju) {
+                    const { data: dbRow } = await supabase
+                        .from('entries')
+                        .select('items')
+                        .eq('id', currentEntryId!)
+                        .maybeSingle();
+                    if (dbRow?.items && Array.isArray(dbRow.items)) {
+                        preservedHiddenItems = dbRow.items.filter((it: any) =>
+                            isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                        );
+                    }
+                }
+
+                if (selectedCount === totalCount && preservedHiddenItems.length === 0) {
+                    // Delete entire entry
+                    const { error: deleteError } = await supabase
+                        .from('entries')
+                        .delete()
+                        .eq('id', currentEntryId!);
+
+                    if (deleteError) throw new Error(deleteError.message);
+
+                    setSuccess("Entire record permanently deleted.");
+                    setHasExistingEntry(false);
+                    setItems([]);
+                    setCurrentEntryId(null);
+                    setEntryCreatedAt(null);
+                    setSmartPrompt('');
+                } else {
+                    // Delete selected line items only — update the entry with remaining + preserved hidden items
+                    const remainingVisibleItems = items.filter((_, idx) => !selectedDeleteIndices.has(idx));
+                    const combinedItems = [...remainingVisibleItems.map(stripMeta), ...preservedHiddenItems];
+                    const newTotal = combinedItems.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+                    const { error: updateError } = await supabase
+                        .from('entries')
+                        .update({ items: combinedItems, totalAmount: newTotal })
+                        .eq('id', currentEntryId!);
+
+                    if (updateError) throw new Error(updateError.message);
+
+                    setSuccess(`${selectedCount} line item${selectedCount > 1 ? 's' : ''} permanently deleted. ${remainingVisibleItems.length} remaining.`);
+                    setItems(remainingVisibleItems);
+                    if (remainingVisibleItems.length === 0 && !isSharju) {
+                        setHasExistingEntry(false);
+                    }
                 }
             }
 

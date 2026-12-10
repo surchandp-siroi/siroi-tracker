@@ -206,6 +206,7 @@ export default function CustomerDataEntryPage() {
     const channels = useDataStore(state => state.channels);
     const consultants = useDataStore(state => state.consultants);
     const currentUser = useAuthStore(state => state.user);
+    const isAuthInitialized = useAuthStore(state => state.isInitialized);
     const isAdmin = currentUser?.role === 'admin';
 
     // Resolve user's designated branch based on login profile / accounts
@@ -247,10 +248,11 @@ export default function CustomerDataEntryPage() {
     const [managerName, setManagerName] = useState<string>('');
     const [consultantOptions, setConsultantOptions] = useState<Array<{ name: string; branch?: string }>>([]);
     const [isEmployeeDropdownOpen, setIsEmployeeDropdownOpen] = useState(false);
-    const [entryLocation, setEntryLocation] = useState(userBranchName || branches[0]?.name || 'HO');
+    const [entryLocation, setEntryLocation] = useState(userBranchName || (isAuthInitialized ? (branches[0]?.name || 'HO') : ''));
     const [employees, setEmployees] = useState<string[]>(['Surchand Singh', 'Sharju Thoudam', 'Tomas', 'Branch Manager', 'Branch Executive']);
     const [dropdownPosition, setDropdownPosition] = useState<'bottom' | 'top'>('bottom');
     const employeeDropdownRef = useRef<HTMLDivElement>(null);
+    const employeeFetchSeqRef = useRef<number>(0);
 
     // Consolidated Channel Partner banks & lenders
     const availableChannelPartners = useMemo(() => {
@@ -281,18 +283,18 @@ export default function CustomerDataEntryPage() {
         return clean;
     };
 
-    // Initialize or lock branch location
+    // Initialize or lock branch location (wait for auth hydration before falling back to branches[0])
     useEffect(() => {
         if (!initialLocationSetRef.current) {
             if (userBranchName) {
                 setEntryLocation(userBranchName);
                 initialLocationSetRef.current = true;
-            } else if (branches.length > 0 && (!entryLocation || entryLocation === 'HO')) {
+            } else if (isAuthInitialized && branches.length > 0 && (!entryLocation || entryLocation === 'HO')) {
                 setEntryLocation(branches[0].name);
                 initialLocationSetRef.current = true;
             }
         }
-    }, [userBranchName, branches]);
+    }, [userBranchName, isAuthInitialized, branches, entryLocation]);
 
     // For non-admin users with an assigned branch, enforce their branch
     useEffect(() => {
@@ -712,6 +714,13 @@ export default function CustomerDataEntryPage() {
 
 
     useEffect(() => {
+        if (!entryLocation) return;
+        if (!isAuthInitialized && !userBranchName) return;
+        if (userBranchName && !isAdmin && entryLocation !== userBranchName) return;
+
+        let isCancelled = false;
+        const reqId = ++employeeFetchSeqRef.current;
+
         const fetchEmployees = async () => {
             let searchBranches = [entryLocation];
             if (entryLocation === 'HO' || entryLocation === 'Guwahati') {
@@ -722,6 +731,9 @@ export default function CustomerDataEntryPage() {
                 .from('org_nodes')
                 .select('name')
                 .in('branch', searchBranches);
+
+            // Ignore stale responses if entryLocation changed before this query completed
+            if (isCancelled || reqId !== employeeFetchSeqRef.current) return;
                 
             if (!error && data && data.length > 0) {
                 setEmployees(data.map(d => d.name));
@@ -730,7 +742,11 @@ export default function CustomerDataEntryPage() {
             }
         };
         fetchEmployees();
-    }, [entryLocation]);
+
+        return () => {
+            isCancelled = true;
+        };
+    }, [entryLocation, isAuthInitialized, userBranchName, isAdmin]);
 
     // Auto-fill District, City & State based on Pincode
     const handlePincodeChange = async (val: string) => {
@@ -2481,7 +2497,10 @@ export default function CustomerDataEntryPage() {
                                                             key={branch.id}
                                                             type="button"
                                                             onClick={() => {
-                                                                setEntryLocation(branch.name);
+                                                                if (branch.name !== entryLocation) {
+                                                                    setEntryLocation(branch.name);
+                                                                    setEntryPersonName('');
+                                                                }
                                                                 setIsLocationDropdownOpen(false);
                                                             }}
                                                             className={`w-full text-left px-4 py-2.5 text-sm transition-colors flex items-center justify-between ${entryLocation === branch.name ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-semibold' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50'}`}
