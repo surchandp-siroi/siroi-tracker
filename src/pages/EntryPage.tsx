@@ -14,6 +14,7 @@ import { NumericFormat } from 'react-number-format';
 import { ThemeSelect, SelectOption } from '../components/ThemeSelect';
 import { BranchSelect } from '@/components/BranchSelect';
 import { AppSelect } from '@/components/AppSelect';
+import { CustomerSearchSelect, type CustomerSearchOption } from '@/components/CustomerSearchSelect';
 import { ExecutivePerformanceWidget } from '@/components/ExecutivePerformanceWidget';
 import { StaffNameResolutionDialog } from '@/components/StaffNameResolutionDialog';
 import { ColumnMappingDialog, ColumnMapping } from '@/components/ColumnMappingDialog';
@@ -574,8 +575,10 @@ export default function DataEntryTerminal() {
     }, [refreshTrigger]);
 
     const scopedCustomerCache = useRef<Record<string, any[]>>({});
+    const scopedCustomerOptionsCache = useRef<Record<string, CustomerSearchOption[]>>({});
     useEffect(() => {
         scopedCustomerCache.current = {};
+        scopedCustomerOptionsCache.current = {};
     }, [customerRecords, activeBranchName, hiddenConsultantLookup, isSharju]);
 
     const getScopedCustomers = useCallback((branchLocationName?: string) => {
@@ -609,6 +612,19 @@ export default function DataEntryTerminal() {
         scopedCustomerCache.current[targetBranch] = result;
         return result;
     }, [customerRecords, activeBranchName, hiddenConsultantLookup, isSharju]);
+
+    const getScopedCustomerOptions = useCallback((branchLocationName?: string): CustomerSearchOption[] => {
+        const targetBranch = (branchLocationName || activeBranchName || '').toLowerCase().trim();
+        if (scopedCustomerOptionsCache.current[targetBranch]) {
+            return scopedCustomerOptionsCache.current[targetBranch];
+        }
+        const opts = getScopedCustomers(branchLocationName).map((c: any) => ({
+            id: String(c.id),
+            name: String(c.customer_name || '').trim(),
+        }));
+        scopedCustomerOptionsCache.current[targetBranch] = opts;
+        return opts;
+    }, [activeBranchName, getScopedCustomers]);
 
     // Unsaved Guard
     const isDirty = !hasExistingEntry && items.length > 0;
@@ -2651,38 +2667,22 @@ export default function DataEntryTerminal() {
                                                         const isCustomerDropdownActive = entryMode === 'daily'
                                                             ? effectiveRowDate >= '2026-11-16'
                                                             : dateStr >= '2026-11';
-                                                        const scopedCustomers = isCustomerDropdownActive
-                                                            ? getScopedCustomers(item.branchLocation)
-                                                            : [];
 
                                                         if (isCustomerDropdownActive) {
-                                                            const currentName = (item.customerName || '').trim();
-                                                            const hasCurrentInList = scopedCustomers.some(
-                                                                c => String(c.customer_name || '').trim() === currentName
-                                                            );
+                                                            const customerOpts = getScopedCustomerOptions(item.branchLocation);
                                                             return (
-                                                                <select
+                                                                <CustomerSearchSelect
+                                                                    id={`cell-row-${originalIndex}-customerName`}
                                                                     disabled={isFieldDisabled}
                                                                     value={item.customerName || ''}
-                                                                    onChange={(e) => handleUpdateItem(originalIndex, 'customerName', e.target.value)}
-                                                                    className={`h-[34px] w-full text-xs rounded-md px-2 bg-white dark:bg-slate-900/50 text-slate-900 dark:text-slate-100 disabled:opacity-50 border outline-none focus:ring-1 focus:ring-indigo-500 ${isFieldMissing(item, 'customerName')
-                                                                            ? 'border-red-500/50 focus:border-red-500'
-                                                                            : 'border-slate-200 dark:border-white/10'
-                                                                        }`}
-                                                                >
-                                                                    <option value="">— Select Customer —</option>
-                                                                    {currentName && !hasCurrentInList && (
-                                                                        <option value={item.customerName}>{item.customerName}</option>
-                                                                    )}
-                                                                    {scopedCustomers.map((c: any) => {
-                                                                        const nameStr = String(c.customer_name || '').trim();
-                                                                        return (
-                                                                            <option key={c.id} value={nameStr}>
-                                                                                {nameStr}
-                                                                            </option>
-                                                                        );
-                                                                    })}
-                                                                </select>
+                                                                    onChange={(val) => handleUpdateItem(originalIndex, 'customerName', val)}
+                                                                    options={customerOpts}
+                                                                    isInvalid={isFieldMissing(item, 'customerName')}
+                                                                    placeholder="Select customer"
+                                                                    searchPlaceholder="Search customer..."
+                                                                    size="sm"
+                                                                    ariaLabel="Customer Name"
+                                                                />
                                                             );
                                                         }
 
@@ -3779,31 +3779,19 @@ export default function DataEntryTerminal() {
                                                             ? stagedEffectiveDate >= '2026-11-16'
                                                             : dateStr >= '2026-11';
                                                         if (isCustomerDropdownActive) {
-                                                            const scopedCustomers = getScopedCustomers(item.branchLocation);
-                                                            const currentName = (item.customerName || '').trim();
-                                                            const hasCurrentInList = scopedCustomers.some(
-                                                                c => String(c.customer_name || '').trim() === currentName
-                                                            );
+                                                            const customerOpts = getScopedCustomerOptions(item.branchLocation);
                                                             return (
-                                                                <select
+                                                                <CustomerSearchSelect
                                                                     value={item.customerName || ''}
-                                                                    onChange={e => handleUpdate('customerName', e.target.value)}
-                                                                    className={`w-full h-8 text-xs rounded-md px-2 bg-white dark:bg-slate-900/50 text-slate-900 dark:text-white border outline-none focus:ring-1 focus:ring-indigo-500 ${!item.customerName ? 'border-red-500' : 'border-slate-200 dark:border-slate-700'
-                                                                        }`}
-                                                                >
-                                                                    <option value="">— Select Customer —</option>
-                                                                    {currentName && !hasCurrentInList && (
-                                                                        <option value={item.customerName}>{item.customerName}</option>
-                                                                    )}
-                                                                    {scopedCustomers.map((c: any) => {
-                                                                        const nameStr = String(c.customer_name || '').trim();
-                                                                        return (
-                                                                            <option key={c.id} value={nameStr}>
-                                                                                {nameStr}
-                                                                            </option>
-                                                                        );
-                                                                    })}
-                                                                </select>
+                                                                    onChange={(val) => handleUpdate('customerName', val)}
+                                                                    options={customerOpts}
+                                                                    isInvalid={!item.customerName}
+                                                                    placeholder="Select customer"
+                                                                    searchPlaceholder="Search customer..."
+                                                                    size="sm"
+                                                                    triggerClassName="h-8"
+                                                                    ariaLabel="Customer Name"
+                                                                />
                                                             );
                                                         }
                                                         return (
