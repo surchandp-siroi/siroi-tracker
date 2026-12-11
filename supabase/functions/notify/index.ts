@@ -628,40 +628,45 @@ serve(async (req) => {
           if (metaToken && metaPhoneId) {
             tasks.push(
               (async () => {
-                // Step A: Try official Meta Utility Template first (works 24/7 without 24h session window)
-                try {
-                  const tplRes = await fetch(`https://graph.facebook.com/v22.0/${metaPhoneId}/messages`, {
-                    method: 'POST',
-                    headers: {
-                      'Authorization': `Bearer ${metaToken}`,
-                      'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                      messaging_product: 'whatsapp',
-                      recipient_type: 'individual',
-                      to: waDigits,
-                      type: 'template',
-                      template: {
-                        name: templateName,
-                        language: { code: 'en_US' },
-                        components: [
-                          {
-                            type: 'body',
-                            parameters: templateParams.map((text) => ({ type: 'text', text })),
-                          },
-                        ],
+                // Step A: Try official Meta Utility Template first (en_US, then en fallback)
+                for (const langCode of ['en_US', 'en']) {
+                  try {
+                    const tplRes = await fetch(`https://graph.facebook.com/v22.0/${metaPhoneId}/messages`, {
+                      method: 'POST',
+                      headers: {
+                        'Authorization': `Bearer ${metaToken}`,
+                        'Content-Type': 'application/json',
                       },
-                    }),
-                  });
-                  const tplJson = await tplRes.json().catch(() => ({}));
-                  const tplErrCode = tplJson?.error?.code;
-                  console.log(`[support_escalation] Meta Template (${templateName}) status=${tplRes.status} ok=${tplRes.ok} errCode=${tplErrCode ?? 'none'}`);
-                  if (tplRes.ok) {
-                    waStatuses.push({ provider: `meta_template:${templateName}`, ok: true, status: tplRes.status });
-                    return;
+                      body: JSON.stringify({
+                        messaging_product: 'whatsapp',
+                        recipient_type: 'individual',
+                        to: waDigits,
+                        type: 'template',
+                        template: {
+                          name: templateName,
+                          language: { code: langCode },
+                          components: [
+                            {
+                              type: 'body',
+                              parameters: templateParams.map((text) => ({ type: 'text', text })),
+                            },
+                          ],
+                        },
+                      }),
+                    });
+                    const tplJson = await tplRes.json().catch(() => ({}));
+                    const tplErrCode = tplJson?.error?.code;
+                    const tplErrMsg = tplJson?.error?.error_data?.details || tplJson?.error?.message || 'none';
+                    console.log(`[support_escalation] Meta Template (${templateName}/${langCode}) status=${tplRes.status} ok=${tplRes.ok} errCode=${tplErrCode ?? 'none'} msg=${tplErrMsg}`);
+                    if (tplRes.ok) {
+                      waStatuses.push({ provider: `meta_template:${templateName}`, ok: true, status: tplRes.status });
+                      return;
+                    }
+                    if (tplErrCode !== 132001) break;
+                  } catch (e) {
+                    console.warn(`[support_escalation] Meta Template (${templateName}/${langCode}) error:`, e);
+                    break;
                   }
-                } catch (e) {
-                  console.warn(`[support_escalation] Meta Template (${templateName}) error, falling back to text:`, e);
                 }
 
                 // Step B: Fallback to direct session text while template is pending approval
