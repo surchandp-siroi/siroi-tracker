@@ -227,8 +227,8 @@ const addMonthsYM = (year: number, month: number, deltaMonths: number): string =
 
 /**
  * Maps a disbursed loan item to its consultant settlement month (YYYY-MM):
- * - HDFC Bank: 24th prev -> 23rd curr (day <= 23 => +1 month; day >= 24 => +2 months)
- * - ICICI Bank: 21st prev -> 20th curr (day <= 20 => +1 month; day >= 21 => +2 months)
+ * - HDFC Bank: 24th prev -> 23rd curr (day <= 23 => +0 months; day >= 24 => +1 month)
+ * - ICICI Bank: 21st prev -> 20th curr (day <= 20 => +0 months; day >= 21 => +1 month)
  * - All other channel partners: stays in its exact disbursed month (+0 months)
  */
 const getPayoutMonth = (item: {
@@ -243,9 +243,9 @@ const getPayoutMonth = (item: {
   const ch = (item.channel || '').trim().toLowerCase();
   let offsetMonths = 0;
   if (ch.includes('hdfc')) {
-    offsetMonths = parsed.day >= 24 ? 2 : 1;
+    offsetMonths = parsed.day >= 24 ? 1 : 0;
   } else if (ch.includes('icici')) {
-    offsetMonths = parsed.day >= 21 ? 2 : 1;
+    offsetMonths = parsed.day >= 21 ? 1 : 0;
   }
   return addMonthsYM(parsed.year, parsed.month, offsetMonths);
 };
