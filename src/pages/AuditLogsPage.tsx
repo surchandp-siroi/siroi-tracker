@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase';
 import { Card, CardContent, CardHeader, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, Button } from '@/components/ui';
 import { format } from 'date-fns';
 import { Download } from 'lucide-react';
+import { Chip } from '@/components/base/badges/chip';
 
 interface AuditLog {
     id: string;
@@ -110,15 +111,29 @@ export default function AuditLogsPage() {
                                                 {log.filename}
                                             </TableCell>
                                             <TableCell className="p-4 text-center whitespace-nowrap">
-                                                <Button 
-                                                    variant="secondary" 
-                                                    size="sm" 
-                                                    onClick={() => handleDownload(log.file_url, log.filename)}
-                                                    className="gap-2 text-xs h-8 border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                                >
-                                                    <Download size={14} />
-                                                    Download File
-                                                </Button>
+                                                {log.file_url === 'TABLE_EXPORT' ? (
+                                                    <Chip variant="caption" color="cyan">
+                                                        Confidential Export
+                                                    </Chip>
+                                                ) : log.file_url === 'SUPPORT_TICKET' ? (
+                                                    <Chip variant="caption" color="yellow">
+                                                        Support Ticket
+                                                    </Chip>
+                                                ) : log.file_url === 'N/A' ? (
+                                                    <Chip variant="caption" color="neutral">
+                                                        Logged Event
+                                                    </Chip>
+                                                ) : (
+                                                    <Button
+                                                        variant="secondary"
+                                                        size="sm"
+                                                        onClick={() => handleDownload(log.file_url, log.filename)}
+                                                        className="gap-2 text-xs h-8 border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                                    >
+                                                        <Download size={14} />
+                                                        Download File
+                                                    </Button>
+                                                )}
                                             </TableCell>
                                         </TableRow>
                                     ))

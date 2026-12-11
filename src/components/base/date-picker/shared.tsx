@@ -14,6 +14,7 @@ import {
 } from "react-aria-components";
 import type { CalendarCellRenderProps } from "react-aria-components";
 import { CalendarDate, endOfWeek, getLocalTimeZone, isSameDay, startOfWeek } from "@internationalized/date";
+import { Select, SelectItem } from "@/components/base/select/select";
 import { cx } from "@/utils/cx";
 
 /**
@@ -173,6 +174,8 @@ export function MonthPanel({
   bare = false,
   hideHeader = false,
   showToday = false,
+  showYearMonthSelect = false,
+  yearRange,
 }: {
   offset: number;
   showPrev?: boolean;
@@ -188,6 +191,10 @@ export function MonthPanel({
   hideHeader?: boolean;
   /** Mark today with a dot under its date (the standalone Calendar does). */
   showToday?: boolean;
+  /** Show interactive BoardUI Month & Year dropdowns in the header for fast jumping (e.g. DOB). */
+  showYearMonthSelect?: boolean;
+  /** Inclusive [minYear, maxYear] for the year jump dropdown. Defaults to [1940, 2035]. */
+  yearRange?: [number, number];
 }) {
   const { locale } = useLocale();
   // Works inside either a RangeCalendar (DateRangePicker) or a plain Calendar
@@ -223,7 +230,59 @@ export function MonthPanel({
             ) : (
               <span className="size-4" aria-hidden />
             )}
-            <span className="flex-1 text-center text-body-medium text-text-primary">{title}</span>
+            {showYearMonthSelect && singleState && panelDate ? (
+              <div className="flex flex-1 items-center justify-center gap-1.5 px-1">
+                <Select
+                  aria-label="Month"
+                  size="sm"
+                  selectedKey={String(panelDate.month)}
+                  onSelectionChange={(k) => {
+                    const nextMonth = Number(k);
+                    if (!nextMonth) return;
+                    singleState.setFocusedDate(new CalendarDate(panelDate.year, nextMonth, 1));
+                  }}
+                  className="w-[104px]"
+                  triggerClassName="h-7 bg-background-primary-default px-2 text-caption-1-medium"
+                  popoverClassName="z-130"
+                >
+                  {Array.from({ length: 12 }, (_, idx) => {
+                    const m = idx + 1;
+                    const label = new Intl.DateTimeFormat(locale, { month: "short" }).format(new Date(2024, idx, 1));
+                    return (
+                      <SelectItem key={m} id={String(m)} textValue={label}>
+                        {label}
+                      </SelectItem>
+                    );
+                  })}
+                </Select>
+                <Select
+                  aria-label="Year"
+                  size="sm"
+                  selectedKey={String(panelDate.year)}
+                  onSelectionChange={(k) => {
+                    const nextYear = Number(k);
+                    if (!nextYear) return;
+                    singleState.setFocusedDate(new CalendarDate(nextYear, panelDate.month, 1));
+                  }}
+                  className="w-[82px]"
+                  triggerClassName="h-7 bg-background-primary-default px-2 text-caption-1-medium tabular-nums"
+                  popoverClassName="z-130"
+                >
+                  {(() => {
+                    const [minY, maxY] = yearRange ?? [1940, 2035];
+                    const years: number[] = [];
+                    for (let y = maxY; y >= minY; y--) years.push(y);
+                    return years.map((y) => (
+                      <SelectItem key={y} id={String(y)} textValue={String(y)}>
+                        <span className="tabular-nums">{y}</span>
+                      </SelectItem>
+                    ));
+                  })()}
+                </Select>
+              </div>
+            ) : (
+              <span className="flex-1 text-center text-body-medium text-text-primary">{title}</span>
+            )}
             {showNext ? (
               <RACButton
                 slot="next"

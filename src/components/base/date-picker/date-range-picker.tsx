@@ -270,7 +270,7 @@ export function DateRangePicker({
         {!iconOnly && (triggerContent ? (
           triggerContent
         ) : !compact || committedValue ? (
-          <span className="flex items-center justify-center whitespace-nowrap px-1 text-body-medium text-text-primary">
+          <span className="min-w-0 flex-1 truncate px-1 text-start text-body-medium text-text-primary">
             {committedValue
               ? `${formatTriggerDate(committedValue.start, locale)} - ${formatTriggerDate(committedValue.end, locale)}`
               : placeholder}

@@ -96,6 +96,7 @@ const styles = sortCx({
   },
   icon: {
     default: "bg-background-tertiary-default text-foreground-icon-secondary",
+    primary: "bg-gradient-to-b from-accent-400 to-accent-600 text-text-white shadow-xs",
     danger: "bg-notification-error-background text-notification-error-foreground",
   },
 });
@@ -218,8 +219,8 @@ export interface ModalHeaderProps {
   description?: ReactNode;
   /** Remix Icon shown in a 40px circle above the title. */
   icon?: IconComponent;
-  /** `danger` tints the icon circle for destructive dialogs. */
-  tone?: "default" | "danger";
+  /** `primary` uses the brand primary accent; `danger` tints the icon circle for destructive dialogs. */
+  tone?: "default" | "primary" | "danger";
   /** Show the dismiss button in the top corner. Default true. */
   showCloseButton?: boolean;
   closeLabel?: string;

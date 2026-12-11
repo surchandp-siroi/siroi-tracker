@@ -379,6 +379,472 @@ serve(async (req) => {
       return new Response(JSON.stringify({ success: true, message: 'Quirky test notification sent.', randomMsg }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
+    } else if (action === 'confidential_export') {
+      const {
+        recipientEmail,
+        recipientName,
+        staffName,
+        accountEmail,
+        branchName,
+        periodLabel,
+        recordCount,
+        fileName,
+      } = payload || {};
+
+      if (!recipientEmail || !staffName) {
+        return new Response(JSON.stringify({ error: 'Missing recipientEmail or staffName' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const tasks: Promise<any>[] = [];
+      const exportedAt = new Date().toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+
+      if (RESEND_API_KEY) {
+        const detailsHtml = `
+          <strong>${staffName}</strong> (${accountEmail || 'Portal User'}) has downloaded a confidential Data Entry table export.<br><br>
+          <strong>Branch:</strong> ${branchName || 'N/A'}<br>
+          <strong>Period:</strong> ${periodLabel || 'N/A'}<br>
+          <strong>Records Exported:</strong> ${recordCount ?? 0}<br>
+          <strong>Filename:</strong> ${fileName || 'Export.xlsx'}<br>
+          <strong>Timestamp (IST):</strong> ${exportedAt}<br><br>
+          This activity has also been recorded in the Siroi Tracker Audit Log.
+        `;
+
+        tasks.push(
+          fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${RESEND_API_KEY}`,
+            },
+            body: JSON.stringify({
+              from: 'Siroi Security Audit <ithelp@siroiforex.com>',
+              to: [recipientEmail],
+              subject: `Confidential Export Alert: ${staffName} (${branchName || 'Branch'})`,
+              html: generateEmailHtml(
+                recipientName || '',
+                detailsHtml,
+                `${recordCount ?? 0} ROWS`,
+                'Confidential Data Export',
+              ),
+            }),
+          })
+        );
+      }
+
+      const FIREBASE_SERVICE_ACCOUNT_BASE64 = Deno.env.get('FIREBASE_SERVICE_ACCOUNT_BASE64');
+      if (FIREBASE_SERVICE_ACCOUNT_BASE64) {
+        const { data: tokensData } = await supabase
+          .from('user_push_tokens')
+          .select('token, email')
+          .ilike('email', recipientEmail);
+
+        if (tokensData && tokensData.length > 0) {
+          const serviceAccount = JSON.parse(atob(FIREBASE_SERVICE_ACCOUNT_BASE64));
+          const client = new JWT({
+            email: serviceAccount.client_email,
+            key: serviceAccount.private_key,
+            scopes: ['https://www.googleapis.com/auth/firebase.messaging'],
+          });
+          const accessToken = await client.getAccessToken();
+          const fcmUrl = `https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`;
+
+          for (const t of tokensData) {
+            tasks.push(
+              fetch(fcmUrl, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${accessToken?.token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  message: {
+                    token: t.token,
+                    notification: {
+                      title: `Confidential Export · ${branchName || 'Portal'}`,
+                      body: `${staffName} downloaded ${recordCount ?? 0} records (${periodLabel || 'Current view'}).`,
+                    },
+                    data: { action: 'confidential_export' },
+                  },
+                }),
+              })
+            );
+          }
+        }
+      }
+
+      await Promise.allSettled(tasks);
+
+      return new Response(JSON.stringify({ success: true, message: 'Confidential export notification dispatched.' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    } else if (action === 'support_escalation') {
+      const {
+        ticketId,
+        route,
+        isMissedProjection,
+        recipientEmail,
+        recipientPhone,
+        recipientPhones,
+        recipientName,
+        staffName,
+        stateHeadName: clientStateHead,
+        accountEmail,
+        branchId,
+        branchName,
+        dateLabel,
+        title,
+        summary,
+        diagnostics,
+      } = payload || {};
+
+      if (!recipientEmail && !recipientPhone && (!Array.isArray(recipientPhones) || recipientPhones.length === 0)) {
+        return new Response(JSON.stringify({ error: 'Missing recipient contact' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      // Authoritative Branch -> State Head mapping (branch IDs cannot spoof or omit the State Head)
+      const STATE_HEAD_BY_BRANCH: Record<string, { name: string; head: string }> = {
+        b1: { name: 'Guwahati', head: 'Aroop Sharma' },
+        b2: { name: 'Manipur', head: 'Ajay Waikhom' },
+        b3: { name: 'Itanagar', head: 'Nobin Nani' },
+        b4: { name: 'Nagaland & Mizoram', head: 'Ramesh Singh' },
+      };
+      const lowerBranch = String(branchId || branchName || '').toLowerCase();
+      const matchedBranch =
+        STATE_HEAD_BY_BRANCH[lowerBranch] ||
+        (lowerBranch.includes('guwahati') || lowerBranch.includes('ghy')
+          ? STATE_HEAD_BY_BRANCH.b1
+          : lowerBranch.includes('manipur') || lowerBranch.includes('imphal')
+            ? STATE_HEAD_BY_BRANCH.b2
+            : lowerBranch.includes('itanagar')
+              ? STATE_HEAD_BY_BRANCH.b3
+              : lowerBranch.includes('nagaland') || lowerBranch.includes('mizoram') || lowerBranch.includes('mizonaga')
+                ? STATE_HEAD_BY_BRANCH.b4
+                : { name: branchName || 'Branch', head: clientStateHead || 'Branch Head' });
+
+      const authoritativeBranch = matchedBranch.name;
+      const authoritativeStateHead = matchedBranch.head;
+
+      const ADMIN_WA_MAP: Record<string, string[]> = {
+        'sharjuthoudam@siroiforex.com': ['+918974053214'],
+        'surchanddsingh@siroiforex.com': ['+918118925964', '+918974053213'],
+      };
+      const developerWhatsApp = (Deno.env.get('DEVELOPER_WHATSAPP_NUMBER') || '+919706994547')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const targetWhatsApps: string[] =
+        route === 'developer'
+          ? developerWhatsApp
+          : (ADMIN_WA_MAP[String(recipientEmail || '').toLowerCase()] ||
+              (Array.isArray(recipientPhones) && recipientPhones.length > 0
+                ? recipientPhones
+                : recipientPhone
+                  ? [recipientPhone]
+                  : []));
+
+      const tasks: Promise<any>[] = [];
+      const waStatuses: Array<{ provider: string; ok: boolean; status: number; errorCode?: number | string }> = [];
+      const smsStatuses: Array<{ provider: string; ok: boolean; status: number }> = [];
+      const createdAtIst = new Date().toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+      const teamLabel = route === 'developer' ? 'Developer' : 'Admin';
+
+      // 1. Dispatch WhatsApp (same Meta Cloud API Business number as login OTPs)
+      //    AND SMS via the exact login OTP Android SMS Gateway (+918822337819) so delivery works 24/7
+      //    even when Meta's 24-hour WhatsApp customer-service window is closed.
+      if (targetWhatsApps.length > 0) {
+        const waBody = isMissedProjection
+          ? `⚠️ *Siroi Missed Projection Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head / Branch Head:* ${authoritativeStateHead}\n*Date:* ${dateLabel || 'Today'}\n*Requested via:* ${staffName || authoritativeBranch + ' Terminal'}\n*Details:* ${summary || 'Missed 11:00 AM projection cutoff'}\n*Time (IST):* ${createdAtIst}`
+          : `📩 *Siroi ${teamLabel} Support Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head:* ${authoritativeStateHead}\n*Raised By:* ${staffName || 'Branch Staff'}\n*Subject:* ${title || 'Data Entry Request'}\n*Message:* ${summary || ''}\n*Time (IST):* ${createdAtIst}`;
+
+        const smsBody = isMissedProjection
+          ? `Siroi Missed Projection (${ticketId || 'SUPPORT'}): ${authoritativeBranch} | State Head: ${authoritativeStateHead} | Date: ${dateLabel || 'Today'} | ${String(summary || 'Missed 11:00 AM cutoff').slice(0, 160)}`
+          : `Siroi ${teamLabel} Support (${ticketId || 'SUPPORT'}): ${authoritativeBranch} (State Head: ${authoritativeStateHead}) | By: ${staffName || 'Staff'} | ${String(summary || title || 'Data Entry Request').slice(0, 180)}`;
+
+        // Exact Meta WhatsApp Business config matching textbee-sms (login OTP sender)
+        let metaToken = Deno.env.get('WHATSAPP_CLOUD_API_TOKEN') || '';
+        let metaPhoneId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID') || '1334176636447319';
+        if (metaPhoneId && (metaPhoneId.startsWith('EAA') || metaPhoneId.length > 30)) {
+          metaToken = metaPhoneId;
+          metaPhoneId = '1334176636447319';
+        }
+
+        // Exact Android SMS Gateway config (+918822337819) matching textbee-sms (login OTP sender)
+        const smsUsername = Deno.env.get('SMS_GATEWAY_USERNAME') || 'SKX1FL';
+        const smsPassword = Deno.env.get('SMS_GATEWAY_PASSWORD') || 'ldqteztgfwtdtf';
+        const smsBasicAuth = btoa(`${smsUsername}:${smsPassword}`);
+
+        const smsPhoneTargets: string[] = [];
+
+        const cleanTplParam = (val: unknown, fallback = 'N/A', maxLen = 200) => {
+          const cleaned = String(val ?? '')
+            .replace(/[\r\n\t]+/g, ' ')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+            .slice(0, maxLen);
+          return cleaned || fallback;
+        };
+
+        // Pre-wired permanent Meta WhatsApp Utility templates (delivers 24/7 outside 24h window once approved in Meta WhatsApp Manager)
+        const templateName = isMissedProjection
+          ? 'siroi_daily_projection_alert'
+          : 'siroi_support_ticket_alert';
+        const templateParams = isMissedProjection
+          ? [
+              cleanTplParam(dateLabel || createdAtIst, 'Today', 80),
+              cleanTplParam(`${authoritativeBranch} (${authoritativeStateHead})`, authoritativeBranch, 160),
+              cleanTplParam(staffName || `${authoritativeBranch} Terminal`, 'Branch Terminal', 80),
+              cleanTplParam(summary || 'Missed 11:00 AM projection cutoff', 'Missed 11:00 AM cutoff', 240),
+            ]
+          : [
+              cleanTplParam(`${ticketId || 'SUPPORT'} · ${teamLabel}`, teamLabel, 80),
+              cleanTplParam(authoritativeBranch, 'Branch', 80),
+              cleanTplParam(authoritativeStateHead, 'Branch Head', 80),
+              cleanTplParam(staffName || 'Branch Staff', 'Branch Staff', 80),
+              cleanTplParam(summary || title || 'Data Entry Request', 'Data Entry Request', 240),
+            ];
+
+        for (const phone of targetWhatsApps) {
+          const cleanDigits = String(phone).replace(/\D/g, '');
+          if (!cleanDigits) continue;
+          const e164Phone = cleanDigits.startsWith('91') ? `+${cleanDigits}` : `+91${cleanDigits}`;
+          const waDigits = e164Phone.replace(/\D/g, '');
+          smsPhoneTargets.push(e164Phone);
+
+          if (metaToken && metaPhoneId) {
+            tasks.push(
+              (async () => {
+                // Step A: Try official Meta Utility Template first (works 24/7 without 24h session window)
+                try {
+                  const tplRes = await fetch(`https://graph.facebook.com/v22.0/${metaPhoneId}/messages`, {
+                    method: 'POST',
+                    headers: {
+                      'Authorization': `Bearer ${metaToken}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      messaging_product: 'whatsapp',
+                      recipient_type: 'individual',
+                      to: waDigits,
+                      type: 'template',
+                      template: {
+                        name: templateName,
+                        language: { code: 'en_US' },
+                        components: [
+                          {
+                            type: 'body',
+                            parameters: templateParams.map((text) => ({ type: 'text', text })),
+                          },
+                        ],
+                      },
+                    }),
+                  });
+                  const tplJson = await tplRes.json().catch(() => ({}));
+                  const tplErrCode = tplJson?.error?.code;
+                  console.log(`[support_escalation] Meta Template (${templateName}) status=${tplRes.status} ok=${tplRes.ok} errCode=${tplErrCode ?? 'none'}`);
+                  if (tplRes.ok) {
+                    waStatuses.push({ provider: `meta_template:${templateName}`, ok: true, status: tplRes.status });
+                    return;
+                  }
+                } catch (e) {
+                  console.warn(`[support_escalation] Meta Template (${templateName}) error, falling back to text:`, e);
+                }
+
+                // Step B: Fallback to direct session text while template is pending approval
+                try {
+                  const r = await fetch(`https://graph.facebook.com/v22.0/${metaPhoneId}/messages`, {
+                    method: 'POST',
+                    headers: {
+                      'Authorization': `Bearer ${metaToken}`,
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      messaging_product: 'whatsapp',
+                      recipient_type: 'individual',
+                      to: waDigits,
+                      type: 'text',
+                      text: { body: waBody },
+                    }),
+                  });
+                  const j = await r.json().catch(() => ({}));
+                  const errCode = j?.error?.code;
+                  console.log(`[support_escalation] Meta WhatsApp text status=${r.status} ok=${r.ok} errCode=${errCode ?? 'none'}`);
+                  waStatuses.push({ provider: 'meta_whatsapp', ok: r.ok, status: r.status, ...(errCode ? { errorCode: errCode } : {}) });
+                } catch (e) {
+                  console.error('[support_escalation] Meta WhatsApp error:', e);
+                  waStatuses.push({ provider: 'meta_whatsapp', ok: false, status: 0, errorCode: 'network_error' });
+                }
+              })()
+            );
+          } else if (TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN && TWILIO_SENDER_NUMBER) {
+            const twilioUrl = `https://api.twilio.com/2010-04-01/Accounts/${TWILIO_ACCOUNT_SID}/Messages.json`;
+            const params = new URLSearchParams();
+            params.append('To', `whatsapp:${e164Phone}`);
+            params.append('From', `whatsapp:${TWILIO_SENDER_NUMBER}`);
+            params.append('Body', waBody);
+            tasks.push(
+              fetch(twilioUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/x-www-form-urlencoded',
+                  'Authorization': 'Basic ' + btoa(`${TWILIO_ACCOUNT_SID}:${TWILIO_AUTH_TOKEN}`),
+                },
+                body: params.toString(),
+              })
+                .then(async (r) => {
+                  console.log(`[support_escalation] Twilio WhatsApp status=${r.status} ok=${r.ok}`);
+                  waStatuses.push({ provider: 'twilio_whatsapp', ok: r.ok, status: r.status });
+                })
+                .catch(() => {
+                  waStatuses.push({ provider: 'twilio_whatsapp', ok: false, status: 0 });
+                })
+            );
+          }
+        }
+
+        // Send via Android SMS Gateway (+918822337819 — same number used for login SMS OTPs)
+        if (smsPhoneTargets.length > 0) {
+          tasks.push(
+            fetch('https://api.sms-gate.app/3rdparty/v1/message', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Basic ${smsBasicAuth}`,
+              },
+              body: JSON.stringify({
+                message: smsBody,
+                phoneNumbers: smsPhoneTargets,
+              }),
+            })
+              .then(async (r) => {
+                const txt = await r.text().catch(() => '');
+                console.log(`[support_escalation] OTP SMS Gateway status=${r.status} ok=${r.ok} body=${txt.slice(0, 160)}`);
+                smsStatuses.push({ provider: 'otp_sms_gateway', ok: r.ok, status: r.status });
+              })
+              .catch((e) => {
+                console.error('[support_escalation] OTP SMS Gateway error:', e);
+                smsStatuses.push({ provider: 'otp_sms_gateway', ok: false, status: 0 });
+              })
+          );
+        }
+      }
+
+      // 2. Dispatch Email via Resend
+      if (RESEND_API_KEY && recipientEmail) {
+        const diagHtml = diagnostics
+          ? `<br><strong>Live Diagnostics:</strong><br>${String(diagnostics).replace(/\n/g, '<br>')}`
+          : '';
+        const detailsHtml = `
+          A Data Entry support request has been routed to <strong>${teamLabel}</strong>.<br><br>
+          <strong>Ticket ID:</strong> ${ticketId || 'SR-SUPPORT'}<br>
+          <strong>Branch:</strong> ${authoritativeBranch}<br>
+          <strong>State Head / Branch Head:</strong> ${authoritativeStateHead}<br>
+          <strong>Raised By:</strong> ${staffName || 'Branch Staff'} (${accountEmail || 'Portal User'})<br>
+          <strong>Date / Period:</strong> ${dateLabel || 'N/A'}<br>
+          <strong>Subject:</strong> ${title || 'Data Entry Support'}<br>
+          <strong>Message:</strong> ${summary || ''}<br>
+          <strong>Submitted (IST):</strong> ${createdAtIst}
+          ${diagHtml}
+        `;
+
+        tasks.push(
+          fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${RESEND_API_KEY}`,
+            },
+            body: JSON.stringify({
+              from: 'Siroi Support Assistant <ithelp@siroiforex.com>',
+              to: [recipientEmail],
+              subject: `[${ticketId || 'SUPPORT'} · ${teamLabel}] ${title || 'Data Entry Request'} — ${authoritativeBranch} (${authoritativeStateHead})`,
+              html: generateEmailHtml(
+                recipientName || '',
+                detailsHtml,
+                ticketId || 'SUPPORT',
+                teamLabel,
+              ),
+            }),
+          })
+        );
+      }
+
+      // 3. Dispatch FCM Push Notification
+      const FIREBASE_SERVICE_ACCOUNT_BASE64 = Deno.env.get('FIREBASE_SERVICE_ACCOUNT_BASE64');
+      if (FIREBASE_SERVICE_ACCOUNT_BASE64 && recipientEmail) {
+        const { data: tokensData } = await supabase
+          .from('user_push_tokens')
+          .select('token, email')
+          .ilike('email', recipientEmail);
+
+        if (tokensData && tokensData.length > 0) {
+          const serviceAccount = JSON.parse(atob(FIREBASE_SERVICE_ACCOUNT_BASE64));
+          const client = new JWT({
+            email: serviceAccount.client_email,
+            key: serviceAccount.private_key,
+            scopes: ['https://www.googleapis.com/auth/firebase.messaging'],
+          });
+          const accessToken = await client.getAccessToken();
+          const fcmUrl = `https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`;
+
+          for (const t of tokensData) {
+            tasks.push(
+              fetch(fcmUrl, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${accessToken?.token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  message: {
+                    token: t.token,
+                    notification: {
+                      title: `[${teamLabel}] ${authoritativeBranch} (${authoritativeStateHead})`,
+                      body: `${staffName || 'Staff'}: ${String(summary || title || 'Help Needed').slice(0, 120)}`,
+                    },
+                    data: { action: 'support_escalation', ticketId: ticketId || '' },
+                  },
+                }),
+              })
+            );
+          }
+        }
+      }
+
+      await Promise.allSettled(tasks);
+
+      const whatsappDispatched = waStatuses.some((s) => s.ok);
+      const smsDispatched = smsStatuses.some((s) => s.ok);
+      const delivered = whatsappDispatched || smsDispatched;
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          message: `Support request dispatched to ${teamLabel} (State Head: ${authoritativeStateHead}).`,
+          delivered,
+          whatsappDispatched,
+          smsDispatched,
+          whatsappStatuses: waStatuses,
+          smsStatuses,
+        }),
+        {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
     }
 
     return new Response(JSON.stringify({ error: 'Unknown action' }), {

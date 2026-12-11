@@ -64,6 +64,12 @@ export interface DatePickerProps {
   allowClear?: boolean;
   /** Placeholder text shown on the trigger when no date is selected. */
   placeholder?: string;
+  /** Enable fast Month & Year jump dropdowns inside the calendar header. */
+  showYearMonthSelect?: boolean;
+  /** Inclusive [minYear, maxYear] for the year jump dropdown. */
+  yearRange?: [number, number];
+  /** Optional minimum selectable calendar date. */
+  minValue?: CalendarDate | null;
 }
 
 export function DatePicker({
@@ -79,6 +85,9 @@ export function DatePicker({
   strictCalendarOnly = false,
   allowClear = false,
   placeholder = "Select date",
+  showYearMonthSelect = false,
+  yearRange,
+  minValue,
 }: DatePickerProps) {
   const localize = useTemplateCopy();
   const { locale } = useLocale();
@@ -142,8 +151,12 @@ export function DatePicker({
           <RiCalendarLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
           <span
             className={cx(
-              "flex items-center justify-center whitespace-nowrap px-1 text-body-2-medium tabular-nums",
-              committedValue ? "text-text-primary" : "text-text-placeholder",
+              "flex min-w-0 flex-1 items-center truncate px-1 text-body-2-medium tabular-nums",
+              isDisabled
+                ? "text-text-secondary"
+                : committedValue
+                  ? "text-text-primary"
+                  : "text-text-placeholder",
             )}
           >
             {committedValue ? formatTriggerDate(committedValue, locale) : placeholder}
@@ -161,9 +174,21 @@ export function DatePicker({
         className={popoverClassName}
       >
         <Dialog aria-label={ariaLabel} className="outline-none">
-          <Calendar key={openKey} aria-label={ariaLabel} value={pendingValue} onChange={setPendingValue}>
+          <Calendar
+            key={openKey}
+            aria-label={ariaLabel}
+            value={pendingValue}
+            onChange={setPendingValue}
+            minValue={minValue ?? undefined}
+          >
             <div className="flex flex-col pt-2 pe-2 pb-3 ps-2">
-              <MonthPanel offset={0} showPrev showNext />
+              <MonthPanel
+                offset={0}
+                showPrev
+                showNext
+                showYearMonthSelect={showYearMonthSelect}
+                yearRange={yearRange}
+              />
               <div className="flex items-center justify-between gap-2 pt-3 pe-4 ps-4">
                 <div className="flex items-center gap-2">
                   <AnimatePresence>

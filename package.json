@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "test:chatbot": "node scripts/eval-chatbot.mjs",
+    "build": "npm run test:chatbot && tsc && vite build",
     "build:ota": "npm run build && node build-ota.cjs",
     "preview": "vite preview"
   },

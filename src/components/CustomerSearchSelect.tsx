@@ -273,7 +273,7 @@ export function CustomerSearchSelect({
           "transition-[background-color,border-color,box-shadow] duration-150 ease-out",
           "hover:bg-background-primary-hover hover:border-border-button-hover",
           "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-          "disabled:cursor-not-allowed disabled:bg-background-primary-disabled disabled:text-text-disabled disabled:shadow-none",
+          "disabled:cursor-not-allowed disabled:bg-input-disabled-background disabled:text-text-secondary disabled:shadow-none disabled:hover:bg-input-disabled-background disabled:hover:border-border-button-default",
           isInvalid
             ? "border-border-error-default focus-visible:ring-border-error-default"
             : "border-border-button-default",

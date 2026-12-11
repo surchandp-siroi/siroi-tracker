@@ -5,8 +5,40 @@ import { useNavigate } from 'react-router-dom';
 import { Capacitor } from '@capacitor/core';
 import { supabase } from '@/lib/supabase';
 import { Button, Card, CardContent, CardHeader, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui';
+import { parseDate, type CalendarDate } from '@internationalized/date';
+import { Chip } from '@/components/base/badges/chip';
 import { Button as BuiButton } from '@/components/base/buttons/button';
-import { RiArrowRightLine } from '@remixicon/react';
+import { IconButton as BuiIconButton } from '@/components/base/buttons/icon-button';
+import { DatePicker as BuiDatePicker } from '@/components/base/date-picker/date-picker';
+import { DateRangePicker as BuiDateRangePicker } from '@/components/base/date-picker/date-range-picker';
+import { Pagination as BuiPagination } from '@/components/base/pagination/pagination';
+import { SearchField as BuiSearchField } from '@/components/base/search-field/search-field';
+import { SegmentedControl, SegmentedControlItem } from '@/components/base/segmented-control/segmented-control';
+import { Select as BuiSelect, SelectItem as BuiSelectItem } from '@/components/base/select/select';
+import { SpinnerGlyph } from '@/components/base/spinner/spinner';
+import { toast } from '@/components/base/toast/toast';
+import { cx } from '@/utils/cx';
+import {
+    RiAddLine,
+    RiArrowLeftLine,
+    RiArrowRightLine,
+    RiBox3Line,
+    RiBuilding2Line,
+    RiCloseLine,
+    RiContractLeftRightLine,
+    RiDeleteBinLine,
+    RiDownload2Line,
+    RiExpandLeftRightLine,
+    RiFileEditLine,
+    RiFullscreenExitLine,
+    RiFullscreenLine,
+    RiLoader4Line,
+    RiLockLine,
+    RiLogoutBoxRLine,
+    RiSave3Line,
+    RiTimeLine,
+    RiUploadCloud2Line,
+} from '@remixicon/react';
 import { UploadCloud, FileSpreadsheet, Loader2, Save, LogOut, CheckCircle2, Trash2, IndianRupee, Layers, Tag, Network, AlertTriangle, X, AlertCircle, Download, Calendar, ChevronDown, Search, Filter, Check, Plus, ArrowRight, Lock, Clock, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { useDataStore, EntryItem, isEntryItemFromHiddenConsultant, isCustomerFromHiddenConsultant, normalizeEntryCategory } from '@/store/useDataStore';
 import * as XLSX from 'xlsx';
@@ -15,7 +47,13 @@ import { ThemeSelect, SelectOption } from '../components/ThemeSelect';
 import { BranchSelect } from '@/components/BranchSelect';
 import { AppSelect } from '@/components/AppSelect';
 import { CustomerSearchSelect, type CustomerSearchOption } from '@/components/CustomerSearchSelect';
-import { ExecutivePerformanceWidget } from '@/components/ExecutivePerformanceWidget';
+import { CustomerAvatar } from '@/components/CustomerAvatar';
+import { BankLogoBadge } from '@/components/BankLogoBadge';
+import { EntryTopRow } from '@/components/EntryTopRow';
+import { DailyProjectionModal } from '@/components/DailyProjectionModal';
+import { ConfidentialExportModal, type ExportApprover, type StaffExportOption } from '@/components/ConfidentialExportModal';
+import { DataEntryHelpChat } from '@/components/DataEntryHelpChat';
+import type { EntryLiveContext } from '@/utils/entryAssistantEngine';
 import { StaffNameResolutionDialog } from '@/components/StaffNameResolutionDialog';
 import { ColumnMappingDialog, ColumnMapping } from '@/components/ColumnMappingDialog';
 import { CustomDatePicker } from '@/components/CustomDatePicker';
@@ -45,86 +83,254 @@ const normalizeItem = (it: any): EntryItem => {
     };
 };
 
-const LiveClock = memo(() => {
-    const [timeStr, setTimeStr] = useState(() => {
-        const now = new Date();
-        const dateStr = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-        const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-        return `${dateStr}, ${timeStr}`;
-    });
+const toCalendarDate = (raw?: string | null): CalendarDate | null => {
+    if (!raw) return null;
+    const match = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (!match) return null;
+    try {
+        return parseDate(match[1]);
+    } catch {
+        return null;
+    }
+};
 
-    useEffect(() => {
-        const timer = setInterval(() => {
-            const now = new Date();
-            const dateStr = now.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
-            const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-            setTimeStr(`${dateStr}, ${timeStr}`);
-        }, 10000);
-        return () => clearInterval(timer);
-    }, []);
+const fromCalendarDate = (d: CalendarDate | null): string => {
+    if (!d) return '';
+    return `${String(d.year).padStart(4, '0')}-${String(d.month).padStart(2, '0')}-${String(d.day).padStart(2, '0')}`;
+};
 
-    return <span className="text-[10px] text-slate-700 dark:text-slate-300 font-semibold font-mono tracking-tight">{timeStr}</span>;
-});
+const isValidProjectionRecord = (proj: any): boolean => {
+    if (!proj) return false;
+    if ((Number(proj.totalAmount) || 0) > 0) return true;
+    const reason = (proj.items || []).find((it: any) => it?.reason)?.reason;
+    return reason === 'Holiday';
+};
 
-function InlineDatePicker({ value, onChange, disabled, className, min }: any) {
-    const [displayVal, setDisplayVal] = useState('');
-    const [showPicker, setShowPicker] = useState(false);
+const normalizeEmployeeName = (raw?: string | null): string => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return '';
+    if (trimmed.toLowerCase() === 'ramesh') return 'Ramesh Singh';
+    return trimmed;
+};
 
-    useEffect(() => {
-        if (!value) {
-            setDisplayVal('');
-            return;
-        }
-        const parts = value.split('-');
-        if (parts.length === 3) {
-            setDisplayVal(`${parts[2]}-${parts[1]}-${parts[0]}`);
-        } else {
-            setDisplayVal(value);
-        }
-    }, [value]);
+const getStatusChipColor = (status?: string | null): 'lime' | 'yellow' | 'orange' | 'rose' | 'purple' | 'cyan' | 'neutral' => {
+    switch (status) {
+        case 'Disbursed':
+        case 'Issued':
+        case 'POLICY ISSUED':
+        case 'Sold':
+            return 'lime';
+        case 'Sanctioned':
+        case 'Not Issued':
+            return 'yellow';
+        case 'Customer Reject':
+            return 'orange';
+        case 'Rejected':
+            return 'rose';
+        case 'Underwriting':
+        case 'Processing':
+            return 'purple';
+        case 'Login':
+            return 'cyan';
+        default:
+            return 'neutral';
+    }
+};
 
-    const handleTextChange = (e: any) => {
-        const newVal = e.target.value;
-        setDisplayVal(newVal);
-        const match = newVal.trim().match(/^(\d{1,2})[-\/.\s](\d{1,2})[-\/.\s](\d{4})$/);
-        if (match) {
-            const d = match[1].padStart(2, '0');
-            const m = match[2].padStart(2, '0');
-            const y = match[3];
-            onChange(`${y}-${m}-${d}`);
-        } else if (newVal === '') {
-            onChange('');
-        }
-    };
+const INSURANCE_CHANNELS = [
+    'Bajaj Allianz',
+    'Aditya Birla',
+    'LIC',
+    'ICICI Lombard',
+    'Niva Bupa',
+    'Tata AIG',
+    'Manipal Cigna',
+    'Star Health',
+    'Care Health',
+    'SBI',
+    'Magma',
+    'Galaxy Health',
+    'SIROI',
+    'Bank of Baroda',
+    'Punjab & Sind Bank',
+    'BANK OF INDIA',
+];
 
+const HOUSING_LOAN_CHANNELS = [
+    'Bank of Baroda',
+    'Punjab & Sind Bank',
+    'BANK OF INDIA',
+];
+
+const REPAYMENT_BANKS = [
+    'State Bank of India (SBI)',
+    'Punjab National Bank (PNB)',
+    'Bank of Baroda (BOB)',
+    'Canara Bank',
+    'Union Bank of India',
+    'Bank of India (BOI)',
+    'Indian Bank',
+    'Central Bank of India',
+    'Indian Overseas Bank',
+    'UCO Bank',
+    'Bank of Maharashtra',
+    'Punjab & Sind Bank',
+    'HDFC Bank',
+    'ICICI Bank',
+    'Axis Bank',
+    'Kotak Mahindra Bank',
+    'IndusInd Bank',
+    'IDFC First Bank',
+    'Yes Bank',
+    'Bandhan Bank',
+    'Federal Bank',
+    'IDBI Bank',
+    'AU Small Finance Bank',
+    'RBL Bank',
+    'South Indian Bank',
+    'Karnataka Bank',
+    'Standard Chartered Bank',
+    'Ujjivan Small Finance Bank',
+    'Manipur Rural Bank',
+    'Airtel Payments Bank',
+    'Paytm Payments Bank',
+];
+
+const CATEGORY_OPTIONS: Array<{
+    id: string;
+    label: string;
+    haloClass: string;
+    dotClass: string;
+}> = [
+    { id: 'Loan', label: 'Loan', haloClass: 'bg-chart-1/25', dotClass: 'bg-chart-1-active' },
+    { id: 'Insurance', label: 'Insurance', haloClass: 'bg-chart-2/25', dotClass: 'bg-chart-2-active' },
+    { id: 'Forex', label: 'Forex', haloClass: 'bg-chart-3/25', dotClass: 'bg-chart-3-active' },
+    { id: 'Consultancy', label: 'Consulting', haloClass: 'bg-chart-4/25', dotClass: 'bg-chart-4-active' },
+    { id: 'Investments', label: 'Investments', haloClass: 'bg-chart-8/25', dotClass: 'bg-chart-8-active' },
+];
+
+const getCategoryOption = (category?: string | null) =>
+    CATEGORY_OPTIONS.find((c) => c.id === category) ?? CATEGORY_OPTIONS[0];
+
+interface StaffColorToken {
+    haloClass: string;
+    dotClass: string;
+    tagClass: string;
+}
+
+const STAFF_CHART_PALETTE: StaffColorToken[] = [
+    {
+        haloClass: 'bg-chart-1/25',
+        dotClass: 'bg-chart-1-active',
+        tagClass: 'bg-status-blue-background text-status-blue-text',
+    },
+    {
+        haloClass: 'bg-chart-2/25',
+        dotClass: 'bg-chart-2-active',
+        tagClass: 'bg-status-lime-background text-status-lime-text',
+    },
+    {
+        haloClass: 'bg-chart-3/25',
+        dotClass: 'bg-chart-3-active',
+        tagClass: 'bg-calendar-event-pink-background text-calendar-event-pink-title',
+    },
+    {
+        haloClass: 'bg-chart-4/25',
+        dotClass: 'bg-chart-4-active',
+        tagClass: 'bg-status-cyan-background text-status-cyan-text',
+    },
+    {
+        haloClass: 'bg-chart-8/25',
+        dotClass: 'bg-chart-8-active',
+        tagClass: 'bg-status-yellow-background text-status-yellow-text',
+    },
+    {
+        haloClass: 'bg-chart-7/25',
+        dotClass: 'bg-chart-7-active',
+        tagClass: 'bg-calendar-event-emerald-background text-calendar-event-emerald-title',
+    },
+    {
+        haloClass: 'bg-status-orange-background',
+        dotClass: 'bg-status-orange-text',
+        tagClass: 'bg-status-orange-background text-status-orange-text',
+    },
+    {
+        haloClass: 'bg-status-rose-background',
+        dotClass: 'bg-status-rose-text',
+        tagClass: 'bg-status-rose-background text-status-rose-text',
+    },
+];
+
+const hashStringIndex = (str: string, mod: number): number => {
+    let hash = 0;
+    for (let i = 0; i < str.length; i++) {
+        hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+    }
+    return hash % mod;
+};
+
+function HaloDot({
+    haloClass,
+    dotClass,
+    className,
+}: {
+    haloClass: string;
+    dotClass: string;
+    className?: string;
+}) {
     return (
-        <div className="relative flex items-center w-full h-full">
-            <Input
-                disabled={disabled}
-                value={displayVal}
-                onChange={handleTextChange}
-                placeholder="DD-MM-YYYY"
-                className={`pr-8 font-mono ${className || ''}`}
-            />
-            <button
-                type="button"
-                disabled={disabled}
-                onClick={() => setShowPicker(true)}
-                className="absolute right-0 top-0 bottom-0 w-8 flex items-center justify-center text-slate-400 hover:text-indigo-500 disabled:opacity-50 transition-colors z-10"
-            >
-                <Calendar className="w-4 h-4" />
-            </button>
-            {showPicker && (
-                <CustomDatePicker
-                    selectedDate={value || new Date().toISOString().split('T')[0]}
-                    onChange={(val) => {
-                        onChange(val);
-                        setShowPicker(false);
-                    }}
-                    onClose={() => setShowPicker(false)}
-                />
+        <span
+            aria-hidden
+            className={cx(
+                'inline-flex size-3.5 shrink-0 items-center justify-center rounded-full',
+                haloClass,
+                className,
             )}
-        </div>
+        >
+            <span className={cx('size-1.5 rounded-full', dotClass)} />
+        </span>
+    );
+}
+
+const TABLE_SELECT_TRIGGER =
+    'h-[34px] w-full bg-background-primary-default disabled:bg-input-disabled-background disabled:text-text-secondary disabled:hover:bg-input-disabled-background disabled:hover:border-border-button-default';
+
+function InlineDatePicker({
+    value,
+    onChange,
+    disabled,
+    className,
+    placeholder = 'Select date',
+    allowClear = true,
+    yearRange,
+    min,
+}: {
+    value?: string | null;
+    onChange: (val: string) => void;
+    disabled?: boolean;
+    className?: string;
+    placeholder?: string;
+    allowClear?: boolean;
+    yearRange?: [number, number];
+    min?: string;
+}) {
+    return (
+        <BuiDatePicker
+            aria-label={placeholder}
+            value={toCalendarDate(value)}
+            onChange={(val) => onChange(fromCalendarDate(val))}
+            isDisabled={disabled}
+            strictCalendarOnly
+            allowClear={allowClear}
+            showYearMonthSelect
+            yearRange={yearRange}
+            minValue={toCalendarDate(min)}
+            placeholder={placeholder}
+            className={cx(
+                'h-[34px] w-full justify-between gap-1.5 bg-background-primary-default px-2.5 disabled:bg-input-disabled-background',
+                className,
+            )}
+        />
     );
 }
 
@@ -247,6 +453,11 @@ export default function DataEntryTerminal() {
     const [branchDetails, setBranchDetails] = useState<any>(null);
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
+    const [isTableWide, setIsTableWide] = useState(false);
+    const [isTableFullscreen, setIsTableFullscreen] = useState(false);
+    const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+    const [isExportingTable, setIsExportingTable] = useState(false);
+    const [isHelpChatOpen, setIsHelpChatOpen] = useState(false);
     const [invalidCell, setInvalidCell] = useState<{ rowIndex: number; field: string } | null>(null);
     const [executiveAuditLogs, setExecutiveAuditLogs] = useState<any[]>([]);
     const [loadingAuditLogs, setLoadingAuditLogs] = useState(false);
@@ -348,6 +559,7 @@ export default function DataEntryTerminal() {
     const [fetchError, setFetchError] = useState(false);
 
     const [metricCategory, setMetricCategory] = useState<string>('All');
+    const [kpiTimeContext, setKpiTimeContext] = useState<'MTD' | 'YTD'>('MTD');
     const [searchQuery, setSearchQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState('ALL');
 
@@ -460,8 +672,9 @@ export default function DataEntryTerminal() {
         !(item.consultantName && item.consultantName.trim() !== '' && item.consultantName !== '-' && item.consultantEmail && item.consultantEmail.trim() !== '' && item.consultantEmail !== '-');
 
     const hasPendingEmi = items.some(item => (item.category === 'Loan' || (!item.category && item.product)) && item.fileStatus === 'Disbursed' && (!item.emiDate || !item.emiDate.trim() || item.emiDate === '-'));
+    const hasPendingRepaymentBank = items.some(item => (item.category === 'Loan' || (!item.category && item.product)) && item.fileStatus === 'Disbursed' && (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank === '-'));
     const hasPendingConsultant = isConsultantUnlockWindowActive && items.some(item => isItemMissingConsultantSinceAug2026(item) || Boolean((item as any)._isSessionEditing));
-    const hasPendingBackfill = hasPendingEmi || hasPendingConsultant;
+    const hasPendingBackfill = hasPendingEmi || hasPendingRepaymentBank || hasPendingConsultant;
     const isBypassedForPendingBackfill = hasExistingEntry && hasPendingBackfill;
 
     const isGridBlocked = !isBypassedForPendingBackfill && ((entryMode === 'daily' && !isProjectionLodged && user?.role !== 'admin' && !isBackdoor) || (isSunday && !isBackdoor));
@@ -476,6 +689,15 @@ export default function DataEntryTerminal() {
         setCurrentPage(1);
     }, [searchQuery, statusFilter, metricCategory, activeBranchId, dateStr, startDateStr, endDateStr, dateSelectionType, entryMode]);
 
+    // Surface success messages via BoardUI bottom-right toaster instead of an inline banner inside the table
+    useEffect(() => {
+        if (!success) return;
+        if (success !== 'Daily Projection lodged successfully.') {
+            toast.saved(success, { id: 'entry-success' });
+        }
+        setSuccess('');
+    }, [success]);
+
     const totalPages = pageSize === -1
         ? 1
         : Math.max(1, Math.ceil(filteredItemsWithIndex.length / pageSize));
@@ -487,12 +709,243 @@ export default function DataEntryTerminal() {
         return filteredItemsWithIndex.slice(start, start + pageSize);
     }, [filteredItemsWithIndex, safeCurrentPage, pageSize]);
 
-    const branchStaff = orgMembers.filter(m => {
-        if (!m.branch) return false;
-        const mBranch = m.branch.toLowerCase();
+    const branchStaff = useMemo(() => {
         const aBranch = activeBranchName.toLowerCase();
-        return mBranch.includes(aBranch) || aBranch.includes(mBranch);
-    });
+        const isRameshBranch =
+            aBranch.includes('nagaland') ||
+            aBranch.includes('mizoram') ||
+            aBranch.includes('guwahati');
+        const seen = new Map<string, { id: string; name: string }>();
+
+        orgMembers.forEach((m) => {
+            if (!m.branch || !m.name) return;
+            const mBranch = m.branch.toLowerCase();
+            if (mBranch.includes(aBranch) || aBranch.includes(mBranch)) {
+                const canonical = normalizeEmployeeName(m.name);
+                const key = canonical.toLowerCase();
+                if (canonical && !seen.has(key)) {
+                    seen.set(key, { id: m.id, name: canonical });
+                }
+            }
+        });
+
+        if (isRameshBranch && !seen.has('ramesh singh')) {
+            seen.set('ramesh singh', { id: 'ramesh-singh-shared', name: 'Ramesh Singh' });
+        }
+
+        return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+    }, [orgMembers, activeBranchName]);
+
+    // Assign every employee in the active branch a unique BoardUI chart-theory color token
+    const staffColorMap = useMemo(() => {
+        const map = new Map<string, StaffColorToken>();
+        branchStaff.forEach((member, idx) => {
+            map.set(member.name.toLowerCase(), STAFF_CHART_PALETTE[idx % STAFF_CHART_PALETTE.length]);
+        });
+        return map;
+    }, [branchStaff]);
+
+    const getStaffColorToken = useCallback((staffName?: string | null): StaffColorToken => {
+        const canonical = normalizeEmployeeName(staffName);
+        if (!canonical) return STAFF_CHART_PALETTE[0];
+        const key = canonical.toLowerCase();
+        return staffColorMap.get(key) ?? STAFF_CHART_PALETTE[hashStringIndex(key, STAFF_CHART_PALETTE.length)];
+    }, [staffColorMap]);
+
+    // Exit full-screen table mode on Escape (only when export modal isn't open)
+    useEffect(() => {
+        if (!isTableFullscreen) return;
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape' && !isExportModalOpen) {
+                setIsTableFullscreen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isTableFullscreen, isExportModalOpen]);
+
+    // Staff dropdown options strictly scoped to the active branch location
+    const exportStaffOptions = useMemo<StaffExportOption[]>(() => {
+        const seen = new Map<string, StaffExportOption>();
+        const addMember = (id: string, rawName?: string | null) => {
+            const canonical = normalizeEmployeeName(rawName);
+            if (!canonical) return;
+            const key = canonical.toLowerCase();
+            if (!seen.has(key)) {
+                const pal = getStaffColorToken(canonical);
+                seen.set(key, {
+                    id,
+                    name: canonical,
+                    haloClass: pal.haloClass,
+                    dotClass: pal.dotClass,
+                });
+            }
+        };
+
+        branchStaff.forEach((m) => addMember(m.id, m.name));
+        if (seen.size === 0) {
+            orgMembers.forEach((m) => addMember(m.id, m.name));
+        }
+        return Array.from(seen.values()).sort((a, b) => a.name.localeCompare(b.name));
+    }, [branchStaff, orgMembers, getStaffColorToken]);
+
+    const exportPeriodLabel = useMemo(() => {
+        if (dateSelectionType === 'range') {
+            return `${startDateStr} to ${endDateStr}`;
+        }
+        return entryMode === 'monthly' ? dateStr.substring(0, 7) : dateStr;
+    }, [dateSelectionType, startDateStr, endDateStr, entryMode, dateStr]);
+
+    const assistantLiveContext = useMemo<EntryLiveContext>(() => {
+        const missingRepaymentBankRows = items.filter((it) => {
+            const isLoan = it.category === 'Loan' || (!it.category && it.product);
+            return isLoan && it.fileStatus === 'Disbursed' && (!it.repaymentBank || !it.repaymentBank.trim() || it.repaymentBank.trim() === '-');
+        }).length;
+        const missingEmiDateRows = items.filter((it) => {
+            const isLoan = it.category === 'Loan' || (!it.category && it.product);
+            return isLoan && it.fileStatus === 'Disbursed' && (!it.emiDate || !it.emiDate.trim() || it.emiDate.trim() === '-');
+        }).length;
+        const isPastEleven = new Date().getHours() >= 11;
+        const projectionStatus: EntryLiveContext['projectionStatus'] = isProjectionLodged
+            ? 'logged'
+            : isPastEleven
+              ? 'missed'
+              : 'pending';
+
+        return {
+            branchName: activeBranchName || 'Branch',
+            branchId: activeBranchId || undefined,
+            dateLabel: exportPeriodLabel,
+            mode: entryMode,
+            userEmail: user?.email || '',
+            isBranchUser: Boolean(isMIS),
+            projectionStatus,
+            projectionAmount: lodgedProjectionAmount,
+            totalRows: items.length,
+            missingRepaymentBankRows,
+            missingEmiDateRows,
+            isSunday,
+            isGridBlocked,
+            lastError: error || undefined,
+        };
+    }, [
+        items,
+        isProjectionLodged,
+        activeBranchName,
+        exportPeriodLabel,
+        entryMode,
+        user?.email,
+        isMIS,
+        lodgedProjectionAmount,
+        isSunday,
+        isGridBlocked,
+        error,
+    ]);
+
+    const handleConfidentialExport = async ({
+        staffName,
+        approver,
+    }: {
+        staffName: string;
+        approver: ExportApprover;
+    }) => {
+        if (filteredItemsWithIndex.length === 0) return;
+        setIsExportingTable(true);
+        try {
+            const branchLabel = (branches.find((b) => b.id === activeBranchId)?.name || 'Branch').trim();
+            const safeBranch = branchLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'Branch';
+            const safePeriod = exportPeriodLabel.replace(/[^a-zA-Z0-9-]+/g, '_');
+            const fileName = `Siroi_${safeBranch}_${safePeriod}.xlsx`;
+
+            const exportRows = filteredItemsWithIndex.map(({ item }) => ({
+                'Customer Name': item.customerName || '',
+                'Category': item.category || '',
+                'Product': item.product || '',
+                'Login Amt (₹)': Number(item.amount) || 0,
+                'Staff Name': normalizeEmployeeName(item.staffName),
+                'Login Date': item.date || '',
+                'RM Name': item.relationshipManagerName || '',
+                'Tracking #': item.trackingNumber || '',
+                'Channel Partner': item.channel || '',
+                'Branch': item.branchLocation || branchLabel,
+                'Customer DOB': item.customerDOB || '',
+                'Phone No.': item.phoneNumber || '',
+                'Email ID': item.emailId || '',
+                'Address': item.customerAddress || '',
+                'Firm Name': item.firmName || '',
+                'File Status': item.fileStatus || '',
+                'Sanctioned (₹)': Number(item.sanctionedAmount) || 0,
+                'Disbursed (₹)': Number(item.disbursedAmount) || 0,
+                'Disbursed Date': item.disbursedDate || '',
+                'EMI Date': item.emiDate || '',
+                'Repayment Bank': item.repaymentBank || '',
+                'Manager': normalizeEmployeeName(item.managerName),
+                'Consultant': item.consultantName || '',
+                'Consultant Email': item.consultantEmail || '',
+                'Rejection Remark': item.rejectionRemark || '',
+            }));
+
+            // 1. Record download in Audit Log
+            const auditLabel = `[CONFIDENTIAL EXPORT] ${fileName} (${exportRows.length} rows · ${branchLabel} · ${exportPeriodLabel} · Notified: ${approver.name})`;
+            const { error: auditErr } = await supabase.from('upload_audit_logs').insert({
+                filename: auditLabel,
+                uploaded_by: `${staffName} (Notified ${approver.name})`,
+                email_id: user?.email || '',
+                file_url: 'TABLE_EXPORT',
+            });
+            if (auditErr) {
+                console.error('Audit log insert failed for export:', auditErr);
+            }
+
+            // 2. Dispatch notification to Sharju or Surchand
+            let notifyDispatched = false;
+            try {
+                const { error: notifyErr } = await supabase.functions.invoke('notify', {
+                    body: {
+                        action: 'confidential_export',
+                        payload: {
+                            recipientEmail: approver.email,
+                            recipientName: approver.name,
+                            staffName,
+                            accountEmail: user?.email || '',
+                            branchName: branchLabel,
+                            periodLabel: exportPeriodLabel,
+                            recordCount: exportRows.length,
+                            fileName,
+                        },
+                    },
+                });
+                notifyDispatched = !notifyErr;
+                if (notifyErr) {
+                    console.warn('Confidential export notification warning:', notifyErr);
+                }
+            } catch (notifyErr) {
+                console.warn('Could not dispatch confidential export notification:', notifyErr);
+            }
+
+            // 3. Build and download .xlsx file
+            const worksheet = XLSX.utils.json_to_sheet(exportRows);
+            const workbook = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(workbook, worksheet, 'Data Entry Export');
+            XLSX.writeFile(workbook, fileName);
+
+            setIsExportModalOpen(false);
+            toast.saved('Confidential table exported', {
+                id: 'table-export-success',
+                description: notifyDispatched
+                    ? `Logged to Audit Log under ${staffName} and notified ${approver.name}.`
+                    : `Logged to Audit Log under ${staffName} (Notified: ${approver.name}).`,
+            });
+        } catch (err: any) {
+            console.error('Error exporting table:', err);
+            toast.error('Export failed', {
+                id: 'table-export-error',
+                description: err?.message || 'Could not export the table. Please try again.',
+            });
+        } finally {
+            setIsExportingTable(false);
+        }
+    };
 
     const branchConsultants = useMemo(() => {
         return consultants.filter(c => {
@@ -524,19 +977,32 @@ export default function DataEntryTerminal() {
             (targetBranchName && b.name.toLowerCase() === targetBranchName.toLowerCase()) ||
             b.id === activeBranchId
         );
-        const names = new Set<string>();
+        const deduped = new Map<string, string>();
+        const addName = (raw?: string | null) => {
+            const canonical = normalizeEmployeeName(raw);
+            if (!canonical) return;
+            const key = canonical.toLowerCase();
+            if (!deduped.has(key)) deduped.set(key, canonical);
+        };
+
         if (targetBranch?.managerName?.trim()) {
-            names.add(targetBranch.managerName.trim());
+            addName(targetBranch.managerName);
         }
+        const tB = targetBranchName.toLowerCase();
         orgMembers.forEach(m => {
             if (!m.branch || !m.name) return;
             const mB = m.branch.toLowerCase();
-            const tB = targetBranchName.toLowerCase();
             if (!tB || mB.includes(tB) || tB.includes(mB)) {
-                names.add(m.name.trim());
+                addName(m.name);
             }
         });
-        const result = Array.from(names).sort((a, b) => a.localeCompare(b));
+
+        // Ramesh Singh works across both Nagaland & Mizoram and Guwahati (single canonical entry)
+        if (tB.includes('nagaland') || tB.includes('mizoram') || tB.includes('guwahati')) {
+            addName('Ramesh Singh');
+        }
+
+        const result = Array.from(deduped.values()).sort((a, b) => a.localeCompare(b));
         locationEmployeesCache.current[cacheKey] = result;
         return result;
     }, [branches, activeBranchId, activeBranchName, orgMembers]);
@@ -693,7 +1159,7 @@ export default function DataEntryTerminal() {
                         setEntryCreatedAt(data.createdAt || null);
                     }
 
-                    if (data._proj) {
+                    if (isValidProjectionRecord(data._proj)) {
                         setIsProjectionLodged(true);
                         setLodgedProjectionAmount(data._proj.totalAmount || 0);
 
@@ -777,7 +1243,7 @@ export default function DataEntryTerminal() {
                             setEntryCreatedAt(null);
                         }
 
-                        if (projectionData) {
+                        if (isValidProjectionRecord(projectionData)) {
                             setIsProjectionLodged(true);
                             setLodgedProjectionAmount(projectionData.totalAmount || 0);
 
@@ -829,8 +1295,9 @@ export default function DataEntryTerminal() {
                             setEntryCreatedAt(null);
                         }
 
-                        if (projectionEntries.length > 0) {
-                            const totalProj = projectionEntries.reduce((sum: number, p: any) => sum + (Number(p.totalAmount) || 0), 0);
+                        const validProjectionEntries = projectionEntries.filter(isValidProjectionRecord);
+                        if (validProjectionEntries.length > 0) {
+                            const totalProj = validProjectionEntries.reduce((sum: number, p: any) => sum + (Number(p.totalAmount) || 0), 0);
                             setIsProjectionLodged(true);
                             setLodgedProjectionAmount(totalProj);
                         } else {
@@ -1293,6 +1760,19 @@ export default function DataEntryTerminal() {
 
             return arr;
         });
+
+        // Notify immediately if a Loan is marked Disbursed without a Repayment Bank
+        if (key === 'fileStatus' && val === 'Disbursed') {
+            const target = items[index];
+            const isLoanRow = target && (target.category === 'Loan' || (!target.category && target.product));
+            const rb = (target?.repaymentBank || '').trim();
+            if (isLoanRow && (!rb || rb === '-')) {
+                toast.info('Repayment Bank is mandatory', {
+                    id: 'repayment-bank-reminder',
+                    description: 'Please select a Repayment Bank before saving this loan as Disbursed.',
+                });
+            }
+        }
     };
 
     const handleRemoveItem = async (index: number) => {
@@ -1520,10 +2000,20 @@ export default function DataEntryTerminal() {
                 scrollToRowAndField(i, 'fileStatus');
                 return;
             }
-            if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && item.category === 'Loan') {
+            if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && isLoan) {
                 if (!item.emiDate || !item.emiDate.trim()) {
                     setError(`Row ${i + 1} (${item.customerName || 'Customer'}) is Disbursed. EMI Date is mandatory for disbursed loans.`);
                     scrollToRowAndField(i, 'emiDate');
+                    return;
+                }
+                if (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank.trim() === '-') {
+                    const msg = `Row ${i + 1} (${item.customerName || 'Customer'}) cannot be saved as Disbursed. Repayment Bank is mandatory for disbursed loans.`;
+                    setError(msg);
+                    toast.error('Repayment Bank is mandatory', {
+                        id: 'repayment-bank-required',
+                        description: msg,
+                    });
+                    scrollToRowAndField(i, 'repaymentBank');
                     return;
                 }
             }
@@ -1688,10 +2178,94 @@ export default function DataEntryTerminal() {
         }
     };
 
+    const handleOpenProjection = () => {
+        // Projection time-window lock applies strictly to branch logins, not Sharju or Executive
+        if (isBackdoor) {
+            setIsProjectionModalOpen(true);
+            return;
+        }
+
+        const now = new Date();
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const currentHour = now.getHours();
+        const isToday = dateStr === todayIso;
+        const isFutureDate = dateStr > todayIso;
+        const isPastDate = dateStr < todayIso;
+        const isBefore6AM = currentHour < 6;
+        const isAfter11AM = currentHour >= 11;
+
+        if (isFutureDate) {
+            toast.info('Projection not allowed for future dates', {
+                id: 'projection-guard',
+                description: 'Projections can be made only on the day from 06:00 hrs to 11:00 hrs.',
+            });
+            return;
+        }
+
+        if (isToday && isBefore6AM) {
+            toast.info('Projection window not open yet', {
+                id: 'projection-guard',
+                description: 'Projections can be made only on the day from 06:00 hrs to 11:00 hrs.',
+            });
+            return;
+        }
+
+        if (isProjectionLodged && (isAfter11AM || isPastDate)) {
+            toast.info("Already marked today's projection", {
+                id: 'projection-guard',
+                description: isPastDate
+                    ? `Projection for ${dateStr} (₹${lodgedProjectionAmount.toLocaleString('en-IN')}) is frozen and cannot be modified.`
+                    : `Today's projection (₹${lodgedProjectionAmount.toLocaleString('en-IN')}) is frozen after 11:00 hrs.`,
+            });
+            return;
+        }
+
+        if (!isProjectionLodged && (isAfter11AM || isPastDate || (isToday && now.getDay() === 0))) {
+            toast.error('Projection window missed', {
+                id: 'projection-guard',
+                description: isToday && now.getDay() === 0
+                    ? 'Projections are closed on Sundays.'
+                    : 'You missed the 11:00 AM window to mark the projection. Projections can be made only on the day from 06:00 hrs to 11:00 hrs.',
+            });
+            return;
+        }
+
+        setIsProjectionModalOpen(true);
+    };
+
     const handleLodgeProjection = async () => {
         if (!activeBranchId) {
             setError("You do not have a branch assigned yet. Contact Administrator.");
             return;
+        }
+
+        if (!isBackdoor) {
+            const now = new Date();
+            const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+            const currentHour = now.getHours();
+            if (dateStr > todayIso || (dateStr === todayIso && currentHour < 6)) {
+                setIsProjectionModalOpen(false);
+                toast.info('Projection window not open', {
+                    id: 'projection-guard',
+                    description: 'Projections can be made only on the day from 06:00 hrs to 11:00 hrs.',
+                });
+                return;
+            }
+            if (dateStr < todayIso || currentHour >= 11) {
+                setIsProjectionModalOpen(false);
+                if (isProjectionLodged) {
+                    toast.info("Already marked today's projection", {
+                        id: 'projection-guard',
+                        description: "Today's projection is frozen after 11:00 hrs.",
+                    });
+                } else {
+                    toast.error('Projection window missed', {
+                        id: 'projection-guard',
+                        description: 'You missed the 11:00 AM window to mark the projection.',
+                    });
+                }
+                return;
+            }
         }
 
         setIsLodgingProjection(true);
@@ -1700,6 +2274,14 @@ export default function DataEntryTerminal() {
 
         try {
             const totalProjectionAmtInput = Object.values(projectionInputs).reduce((sum, val) => sum + (val || 0), 0);
+            if (totalProjectionAmtInput <= 0 && projectionReason !== 'Holiday') {
+                toast.info('Enter a projection amount', {
+                    id: 'projection-zero-guard',
+                    description: 'Projection total must be greater than ₹0 unless Day Type is Holiday.',
+                });
+                setIsLodgingProjection(false);
+                return;
+            }
 
             const payload = {
                 branchId: activeBranchId,
@@ -1751,6 +2333,9 @@ export default function DataEntryTerminal() {
 
             fetchCache.current = {};
             setSuccess("Daily Projection lodged successfully.");
+            toast.saved(isProjectionLodged ? 'Daily projection updated' : 'Daily projection lodged', {
+                description: `${resolvedBranchDisplay} · ₹${totalProjectionAmtInput.toLocaleString('en-IN')}`,
+            });
             setIsProjectionLodged(true);
             setLodgedProjectionAmount(totalProjectionAmtInput);
             setIsProjectionModalOpen(false);
@@ -1962,9 +2547,19 @@ export default function DataEntryTerminal() {
 
             for (let i = 0; i < stagedItems.length; i++) {
                 const item = stagedItems[i];
-                if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && item.category === 'Loan') {
+                const isStagedLoan = item.category === 'Loan' || (!item.category && item.product);
+                if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && isStagedLoan) {
                     if (!item.emiDate || !item.emiDate.trim()) {
                         setError(`Staged Row ${i + 1} (${item.customerName || 'Customer'}) is Disbursed. EMI Date is mandatory for disbursed loans.`);
+                        return;
+                    }
+                    if (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank.trim() === '-') {
+                        const msg = `Staged Row ${i + 1} (${item.customerName || 'Customer'}) cannot be saved as Disbursed. Repayment Bank is mandatory for disbursed loans.`;
+                        setError(msg);
+                        toast.error('Repayment Bank is mandatory', {
+                            id: 'repayment-bank-required',
+                            description: msg,
+                        });
                         return;
                     }
                 }
@@ -2087,6 +2682,7 @@ export default function DataEntryTerminal() {
             if (['emiDate', 'disbursedDate', 'disbursedAmount', 'sanctionedAmount', 'repaymentBank', 'channel'].includes(field)) return false;
         }
         if (field === 'emiDate' && item.fileStatus === 'Disbursed' && isLoan && (!item.emiDate || !item.emiDate.trim() || item.emiDate === '-')) return true;
+        if (field === 'repaymentBank' && item.fileStatus === 'Disbursed' && isLoan && (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank === '-')) return true;
         if (field === 'disbursedDate' && item.fileStatus === 'Disbursed' && item.category !== 'Forex' && (!item.disbursedDate || !item.disbursedDate.trim())) return true;
         if (field === 'disbursedAmount' && item.fileStatus === 'Disbursed' && item.category !== 'Forex' && (item.disbursedAmount === undefined || item.disbursedAmount === null || Number(item.disbursedAmount) <= 0)) return true;
         if (field === 'staffName' && (!item.staffName || !item.staffName.trim())) return true;
@@ -2132,381 +2728,603 @@ export default function DataEntryTerminal() {
         }
     });
 
+    const terminalTargetObj = branchTargets?.find(
+        (t) => t.branchId === activeBranchId && t.monthYear === dateStr.substring(0, 7)
+    );
+    const terminalCatKey = metricCategory === 'Consulting' ? 'Consultancy' : metricCategory;
+    const terminalTargetAmount =
+        metricCategory !== 'All' && terminalTargetObj?.productTargets?.[terminalCatKey] !== undefined
+            ? Number(terminalTargetObj.productTargets[terminalCatKey]) || 0
+            : Number(terminalTargetObj?.targetAmount || branchDetails?.monthlyTarget || 0);
+
+    const terminalSummary = {
+        targetLabel: metricCategory !== 'All' ? metricCategory : dateStr.substring(0, 7),
+        targetAmount: terminalTargetAmount,
+        totalsLabel: entryMode === 'daily' ? 'Daily' : 'Monthly',
+        isInsurance: metricCategory === 'Insurance',
+        metricLogin,
+        metricDisbursed,
+        insuranceIssued,
+        insuranceNotIssued,
+    };
+
+    const resolvedBranchDisplay = branchDetails
+        ? branchDetails.name
+        : user.role === 'admin' || user.role === 'statehead'
+            ? 'Global Access'
+            : 'Unknown Branch';
+
+    const canSelectBranch = user.role === 'admin' || isBackdoor || isExecutive;
+    const projectionDisplayAmount = isProjectionLodged
+        ? lodgedProjectionAmount
+        : (branchDetails?.dailyProjection || 0);
+    const totalLoginAmount = items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
+
+    const formatCompactInr = (val: number): string => {
+        if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)}Cr`;
+        if (val >= 100000) return `₹${(val / 100000).toFixed(2)}L`;
+        return `₹${val.toLocaleString('en-IN')}`;
+    };
+
+    const formatCompactDateRange = (startIso: string, endIso: string): string => {
+        const s = toCalendarDate(startIso);
+        const e = toCalendarDate(endIso);
+        if (!s || !e) return 'Select range';
+        const sDate = new Date(s.year, s.month - 1, s.day);
+        const eDate = new Date(e.year, e.month - 1, e.day);
+        const sDay = String(s.day).padStart(2, '0');
+        const eDay = String(e.day).padStart(2, '0');
+        const sMon = sDate.toLocaleDateString('en-GB', { month: 'short' });
+        const eMon = eDate.toLocaleDateString('en-GB', { month: 'short' });
+        const sYr = String(s.year).slice(-2);
+        const eYr = String(e.year).slice(-2);
+
+        if (s.year === e.year && s.month === e.month) {
+            return `${sDay} – ${eDay} ${eMon} ${eYr}`;
+        }
+        if (s.year === e.year) {
+            return `${sDay} ${sMon} – ${eDay} ${eMon}`;
+        }
+        return `${sDay} ${sMon} ${sYr}–${eDay} ${eMon} ${eYr}`;
+    };
+
     return (
         <div
-            className="h-screen max-h-screen p-2.5 md:p-4 flex flex-col w-full overflow-hidden"
+            className="h-screen max-h-screen bg-background-full p-2.5 md:p-4 flex flex-col w-full overflow-hidden"
             style={adaptiveScale < 1 ? ({
                 zoom: adaptiveScale,
                 width: `${(100 / adaptiveScale)}vw`,
                 height: `${(100 / adaptiveScale)}vh`,
             } as React.CSSProperties) : undefined}
         >
-            <header className="glass px-3.5 py-2 md:px-5 md:py-2 flex flex-col md:flex-row md:justify-between md:items-center gap-2 mb-2 rounded-xl shadow-xs shrink-0">
-                <div>
-                    <h1 className="text-lg md:text-xl font-bold tracking-tight text-slate-900 dark:text-white mb-0.2">
-                        {user.role === 'admin' ? 'Admin Access Terminal' : 'State Head Terminal'}
-                    </h1>
-                    <div className="flex items-center gap-2 text-[10px] font-medium text-slate-500 dark:text-slate-400 uppercase tracking-widest">
-                        {branchDetails ? branchDetails.name : (user.role === 'admin' || user.role === 'statehead' ? 'Global Access' : 'Unknown Branch')} • {user.email}
-                    </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    {(isSharju || isExecutive) && (
-                        <BuiButton
-                            variant="primary"
-                            size="small"
-                            trailingIcon={RiArrowRightLine}
-                            onClick={() => navigate('/dashboard')}
+            <div className="mx-auto flex w-full flex-1 min-h-0 flex-col">
+            <div className="mx-auto w-full max-w-[1200px] shrink-0">
+            {/* Row 1 — BoardUI Data Entry Terminal & KPI Cards */}
+            <EntryTopRow
+                timeContext={kpiTimeContext}
+                dateStr={dateStr}
+                branchId={activeBranchId}
+                branchName={resolvedBranchDisplay}
+                fallbackMonthlyTarget={Number(branchDetails?.monthlyTarget) || 0}
+                mode={entryMode}
+                showAuditLogsButton={!isMIS}
+                showDashboardButton={isSharju || isExecutive}
+                terminalSummary={terminalSummary}
+                bulkUploadSlot={
+                    !isMIS ? (
+                        <label
+                            onDragOver={handleDragOver}
+                            onDragLeave={handleDragLeave}
+                            onDrop={handleDrop}
+                            className={cx(
+                                'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2.5 text-body-medium shadow-xs transition-[background-color,border-color,color] duration-150 ease-out outline-none focus-within:ring-2 focus-within:ring-border-focus-ring',
+                                !canModify || isParsing
+                                    ? 'cursor-not-allowed border-border-button-default bg-background-primary-disabled text-text-disabled shadow-none'
+                                    : isDragging
+                                        ? 'border-border-focus-ring bg-background-secondary-default text-text-primary'
+                                        : 'border-border-button-default bg-background-primary-default text-text-primary hover:border-border-button-hover hover:bg-background-primary-hover active:border-border-button-active active:bg-background-primary-active'
+                            )}
                         >
-                            Dashboard
-                        </BuiButton>
-                    )}
-                    <div className="flex items-center gap-2 bg-slate-100/70 dark:bg-slate-800/70 px-3 py-1 rounded-full border border-slate-200/80 dark:border-white/10 shadow-xs mr-1">
-                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <LiveClock />
-                    </div>
-                    <Button variant="ghost" className="text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest text-[10px] h-8 px-2.5 bg-slate-100/50 hover:bg-slate-200/50 dark:bg-slate-800/50 dark:hover:bg-slate-700/50 rounded-lg" onClick={() => { setIsAuditModalOpen(true); fetchExecutiveAuditLogs(); }}>
-                        Audit Logs
-                    </Button>
-                    <Button variant="ghost" className="text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest text-[10px] h-8 px-2.5 bg-slate-100/50 hover:bg-slate-200/50 dark:bg-slate-800/50 dark:hover:bg-slate-700/50 rounded-lg" onClick={() => { logout(); navigate('/'); }}>
-                        <LogOut size={13} className="mr-1.5 hidden sm:block" /> Log Out
-                    </Button>
-                </div>
-            </header>
+                            {isParsing ? (
+                                <RiLoader4Line className="size-4 shrink-0 animate-spin text-foreground-icon-secondary" aria-hidden />
+                            ) : (
+                                <RiUploadCloud2Line className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
+                            )}
+                            <span className="whitespace-nowrap">
+                                {isParsing ? `Processing ${uploadProgress}%` : isDragging ? 'Drop File' : 'Bulk Upload'}
+                            </span>
+                            <input
+                                type="file"
+                                accept=".xlsx, .xls, .csv"
+                                className="hidden"
+                                disabled={!canModify || isParsing}
+                                onChange={handleFileUpload}
+                            />
+                        </label>
+                    ) : undefined
+                }
+                onOpenHelpChat={() => setIsHelpChatOpen(true)}
+                onOpenAuditLogs={() => {
+                    setIsAuditModalOpen(true);
+                    fetchExecutiveAuditLogs();
+                }}
+                onNavigateDashboard={() => navigate('/dashboard')}
+            />
 
-            {(isExecutive || isMIS) && (
-                <div className="shrink-0 mb-2">
-                    <ExecutivePerformanceWidget dateStr={dateStr} branchId={activeBranchId} mode={entryMode} />
-                </div>
-            )}
-
-            {/* Top Command Center Bar */}
-            <div className="bg-white/95 dark:bg-slate-950/95 backdrop-blur-xl border border-slate-200 dark:border-slate-800 p-2.5 md:p-3 mb-2 rounded-2xl shadow-sm flex flex-col gap-2.5 shrink-0 transition-all z-20">
-
-                {/* Unified Command Center Bar */}
-                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 xl:gap-4">
-                    {/* Left Section: Context */}
-                    <div className="flex flex-wrap md:flex-nowrap items-center gap-4 md:gap-5 overflow-x-auto pb-1 hide-scrollbar w-full xl:w-auto">
-                        {/* Branch Override */}
-                        {(user.role === 'admin' || isBackdoor) && (
-                            <div className="flex flex-col w-full md:w-auto">
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-                                    Branch Context
-                                    {user.role === 'admin' && <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>}
-                                </label>
-                                <ThemeSelect
-                                    variant="pill"
-                                    value={adminSelectedBranch || ''}
-                                    onChange={(val) => {
-                                        if (isDirty && !window.confirm("You have unsaved rows. Switching branch will discard them. Continue?")) return;
-                                        setAdminSelectedBranch(val);
-                                    }}
-                                    options={branches.filter(b => b.name !== 'HO' && b.name !== 'Test Branch').map(b => ({
-                                        value: b.id,
-                                        label: b.name,
-                                        indicatorColor: b.name === 'Guwahati' ? '#4fa8b2' : b.name === 'Manipur' ? '#34d399' : b.name === 'Itanagar' ? '#20535a' : b.name === 'Nagaland & Mizoram' ? '#fbbf24' : '#3b8c96'
-                                    }))}
-                                />
-                            </div>
-                        )}
-
-                        {/* Divider */}
-                        {(user.role === 'admin' || isBackdoor) && <div className="hidden md:block w-px h-8 bg-slate-200 dark:bg-slate-800"></div>}
-
-                        {/* Mode Toggle (only MIS/Exec/Admin) */}
-                        {(isMIS || isBackdoor || isExecutive) && (
-                            <div className="flex flex-col w-full md:w-auto">
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-                                    Data Mode
-                                </label>
-                                <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-full w-full md:w-[220px]">
-                                    <button
-                                        className={`flex-1 text-[10px] font-bold rounded-full uppercase tracking-widest transition-all flex items-center justify-center ${entryMode === 'monthly' ? 'bg-indigo-600 text-white shadow-md  py-1.5' : 'text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 py-1.5'}`}
-                                        onClick={() => {
-                                            if (isDirty && !window.confirm("You have unsaved rows. Switching mode will discard them. Continue?")) return;
-                                            setEntryMode('monthly');
-                                            const today = new Date().toISOString().split('T')[0];
-                                            setDateStr(today >= '2026-01-01' ? today.substring(0, 7) + '-01' : '2026-01-01');
-                                        }}
-                                    >
-                                        Month
-                                    </button>
-                                    <button
-                                        className={`flex-1 text-[10px] font-bold rounded-full uppercase tracking-widest transition-all flex items-center justify-center ${entryMode === 'daily' ? 'bg-indigo-600 text-white shadow-md  py-1.5' : 'text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 py-1.5'}`}
-                                        onClick={() => {
-                                            if (isDirty && !window.confirm("You have unsaved rows. Switching mode will discard them. Continue?")) return;
-                                            setEntryMode('daily');
-                                            const today = new Date().toISOString().split('T')[0];
-                                            setDateStr(today >= '2026-01-01' ? today : '2026-01-01');
-                                        }}
-                                    >
-                                        Daily
-                                    </button>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Divider */}
-                        <div className="hidden md:block w-px h-8 bg-slate-200 dark:bg-slate-800"></div>
-
-                        {/* Date Context */}
-                        <div className="flex flex-col w-full md:w-auto">
-                            <div className="flex items-center justify-between gap-3 mb-1.5">
-                                <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                                    Date Context
-                                </label>
-                                {entryMode === 'daily' && (
-                                    <div className="flex bg-slate-100 dark:bg-slate-800 p-0.5 rounded-full border border-slate-200 dark:border-white/10 w-[140px]">
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (isDirty && !window.confirm("You have unsaved rows. Switching date mode will discard them. Continue?")) return;
-                                                setDateSelectionType('single');
-                                            }}
-                                            className={`flex-1 text-[10px] font-bold rounded-full uppercase tracking-wider py-1 transition-all text-center ${dateSelectionType === 'single'
-                                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                                                }`}
-                                        >
-                                            Single
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                if (isDirty && !window.confirm("You have unsaved rows. Switching date mode will discard them. Continue?")) return;
-                                                setDateSelectionType('range');
-                                            }}
-                                            className={`flex-1 text-[10px] font-bold rounded-full uppercase tracking-wider py-1 transition-all text-center ${dateSelectionType === 'range'
-                                                    ? 'bg-indigo-600 text-white shadow-xs'
-                                                    : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                                                }`}
-                                        >
-                                            Range
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="w-full sm:w-[270px]">
-                                {entryMode === 'monthly' ? (
-                                    <MonthPicker
-                                        value={dateStr.substring(0, 7)}
-                                        onChange={(val) => {
-                                            if (isDirty && !window.confirm("You have unsaved rows. Changing date will discard them. Continue?")) return;
-                                            setDateStr(val + '-01');
-                                        }}
-                                        buttonClassName="h-[36px] w-full px-4 rounded-full border-slate-200 dark:border-white/10 shadow-sm"
-                                    />
-                                ) : dateSelectionType === 'single' ? (
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowDatePicker(true)}
-                                        className="flex items-center justify-center gap-2.5 h-[36px] w-full px-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-full hover:border-indigo-400 dark:hover:border-indigo-500/50 hover:shadow-sm transition-all text-xs font-bold text-slate-800 dark:text-slate-100 select-none group"
-                                    >
-                                        <Calendar className="w-4 h-4 text-indigo-500 group-hover:scale-110 transition-transform" />
-                                        <span>{format(new Date(dateStr), 'dd MMM yyyy')}</span>
-                                    </button>
-                                ) : (
-                                    <div className="flex items-center justify-between gap-1.5 h-[36px] w-full px-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-full hover:border-indigo-400 dark:hover:border-indigo-500/50 hover:shadow-sm transition-all text-xs font-bold text-slate-800 dark:text-slate-100">
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowStartDatePicker(true)}
-                                            className="flex items-center gap-1.5 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                                        >
-                                            <Calendar className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                                            <span>{format(new Date(startDateStr), 'dd MMM yyyy')}</span>
-                                        </button>
-                                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                                        <button
-                                            type="button"
-                                            onClick={() => setShowEndDatePicker(true)}
-                                            className="hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                                        >
-                                            <span>{format(new Date(endDateStr), 'dd MMM yyyy')}</span>
-                                        </button>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* Divider */}
-                        <div className="hidden md:block w-px h-8 bg-slate-200 dark:bg-slate-800"></div>
-
-                        {/* Product Type Filter */}
-                        <div className="flex flex-col w-full md:w-auto">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5 flex items-center gap-1.5">
-                                Product Type
-                            </label>
-                            <div className="w-full sm:w-[170px] h-[36px]">
-                                <ThemeSelect
-                                    variant="pill"
-                                    value={metricCategory}
-                                    onChange={setMetricCategory}
-                                    options={[
-                                        { value: 'All', label: 'All Products' },
-                                        { value: 'Loan', label: 'Loan', indicatorColor: '#20535a' },
-                                        { value: 'Insurance', label: 'Insurance', indicatorColor: '#10b981' },
-                                        { value: 'Forex', label: 'Forex', indicatorColor: '#0ea5e9' },
-                                        { value: 'Consultancy', label: 'Consulting', indicatorColor: '#f59e0b' },
-                                        { value: 'Investments', label: 'Investments', indicatorColor: '#3b8c96' }
-                                    ]}
-                                />
-                            </div>
-                        </div>
+            {/* Row 2 — 4 BoardUI KPI-Style Control Cards (Same 160px height as Row 1) */}
+            <div className="z-20 mb-3 grid w-full shrink-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_2.55fr]">
+                {/* Card 1: Branch (Equal width to Total Target & pixel-locked 3-row alignment) */}
+                <section className="grid min-h-[160px] min-w-0 grid-rows-[28px_1fr_34px] rounded-2xl bg-background-secondary-default p-2">
+                    <div className="flex items-center justify-between gap-2 px-2">
+                        <span className="truncate text-body-medium text-status-yellow-text">Branch</span>
+                        <RiBuilding2Line className="size-4 shrink-0 text-status-yellow-text" aria-hidden />
                     </div>
 
-                    {/* Center Section: Metrics */}
-                    <div className="flex flex-col md:flex-row md:items-center gap-4 bg-slate-50 dark:bg-slate-900/50 p-4 md:p-3 md:px-5 rounded-2xl border border-slate-200 dark:border-white/5 shadow-inner w-full xl:w-auto">
-                        {/* Target */}
-                        <div className="flex flex-col w-full md:w-auto">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">
-                                Target ({metricCategory !== 'All' ? metricCategory : dateStr.substring(0, 7)})
-                            </label>
-                            <div className="text-sm md:text-base font-black text-slate-800 dark:text-slate-200 font-mono tracking-tight bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 inline-block w-fit">
-                                ₹{(() => {
-                                    const targetObj = branchTargets?.find(t => t.branchId === activeBranchId && t.monthYear === dateStr.substring(0, 7));
-                                    const catKey = metricCategory === 'Consulting' ? 'Consultancy' : metricCategory;
-                                    if (metricCategory !== 'All' && targetObj?.productTargets?.[catKey] !== undefined) {
-                                        return Number(targetObj.productTargets[catKey]).toLocaleString('en-IN');
+                    <div className="flex items-center px-2">
+                        {canSelectBranch ? (
+                            <BuiSelect
+                                aria-label="Branch Context"
+                                size="md"
+                                selectedKey={adminSelectedBranch || ''}
+                                onSelectionChange={(k) => {
+                                    const val = String(k);
+                                    if (val === adminSelectedBranch) return;
+                                    if (isDirty && !window.confirm("You have unsaved rows. Switching branch will discard them. Continue?")) return;
+                                    setAdminSelectedBranch(val);
+                                }}
+                                className="w-full"
+                                triggerClassName="h-9 w-full bg-background-primary-default"
+                            >
+                                {branches
+                                    .filter((b) => b.name !== 'HO' && b.name !== 'Test Branch')
+                                    .map((b) => (
+                                        <BuiSelectItem key={b.id} id={b.id} textValue={b.name}>
+                                            <span className="truncate">{b.name}</span>
+                                        </BuiSelectItem>
+                                    ))}
+                            </BuiSelect>
+                        ) : (
+                            <div className="flex h-9 items-center">
+                                <p className="truncate text-title-3-semibold text-text-primary">
+                                    {resolvedBranchDisplay}
+                                </p>
+                            </div>
+                        )}
+                    </div>
+
+                    <div aria-hidden />
+                </section>
+
+                {/* Card 2: Product (Equal width, height, and pixel-locked 3-row alignment) */}
+                <section className="grid min-h-[160px] min-w-0 grid-rows-[28px_1fr_34px] rounded-2xl bg-background-secondary-default p-2">
+                    <div className="flex items-center justify-between gap-2 px-2">
+                        <span className="truncate text-body-medium text-status-yellow-text">Product</span>
+                        <RiBox3Line className="size-4 shrink-0 text-status-yellow-text" aria-hidden />
+                    </div>
+
+                    <div className="flex items-center px-2">
+                        <BuiSelect
+                            aria-label="Product Type"
+                            size="md"
+                            selectedKey={metricCategory}
+                            onSelectionChange={(k) => setMetricCategory(String(k))}
+                            className="w-full"
+                            triggerClassName="h-9 w-full bg-background-primary-default"
+                        >
+                            <BuiSelectItem id="All" textValue="All Products">
+                                All Products
+                            </BuiSelectItem>
+                            <BuiSelectItem id="Loan" textValue="Loan">
+                                Loan
+                            </BuiSelectItem>
+                            <BuiSelectItem id="Insurance" textValue="Insurance">
+                                Insurance
+                            </BuiSelectItem>
+                            <BuiSelectItem id="Forex" textValue="Forex">
+                                Forex
+                            </BuiSelectItem>
+                            <BuiSelectItem id="Consultancy" textValue="Consulting">
+                                Consulting
+                            </BuiSelectItem>
+                            <BuiSelectItem id="Investments" textValue="Investments">
+                                Investments
+                            </BuiSelectItem>
+                        </BuiSelect>
+                    </div>
+
+                    <div aria-hidden />
+                </section>
+
+                {/* Card 3: Time Filter (Equal width, height & pixel-locked 3-row alignment with Branch & Product) */}
+                <section className="grid min-h-[160px] min-w-0 grid-rows-[28px_1fr_34px] rounded-2xl bg-background-secondary-default p-2">
+                    <div className="flex items-center justify-between gap-1.5 px-2">
+                        <span className="truncate text-body-medium text-status-yellow-text">Time Filter</span>
+                        <SegmentedControl
+                            aria-label="KPI Period"
+                            selectedKeys={new Set([kpiTimeContext])}
+                            onSelectionChange={(keys) => {
+                                const next = Array.from(keys)[0] as 'MTD' | 'YTD' | undefined;
+                                if (next) setKpiTimeContext(next);
+                            }}
+                            className="p-0.5"
+                        >
+                            <SegmentedControlItem id="MTD" className="px-1.5 py-0.5 text-caption-2-medium">
+                                MTD
+                            </SegmentedControlItem>
+                            <SegmentedControlItem id="YTD" className="px-1.5 py-0.5 text-caption-2-medium">
+                                YTD
+                            </SegmentedControlItem>
+                        </SegmentedControl>
+                    </div>
+
+                    <div className="flex items-center px-2">
+                        {entryMode === 'monthly' ? (
+                            <MonthPicker
+                                value={dateStr.substring(0, 7)}
+                                onChange={(val) => {
+                                    if (isDirty && !window.confirm("You have unsaved rows. Changing date will discard them. Continue?")) return;
+                                    setDateStr(val + '-01');
+                                }}
+                                buttonClassName="h-9 w-full justify-between rounded-2lg border-border-button-default bg-background-primary-default px-2.5 text-body-2-medium text-text-primary shadow-xs"
+                            />
+                        ) : dateSelectionType === 'single' ? (
+                            <BuiDatePicker
+                                aria-label="Entry Date"
+                                value={toCalendarDate(dateStr)}
+                                onChange={(val) => {
+                                    const iso = fromCalendarDate(val);
+                                    if (!iso || iso === dateStr) return;
+                                    if (isDirty && !window.confirm("You have unsaved rows. Changing date will discard them. Continue?")) return;
+                                    setDateStr(iso);
+                                }}
+                                strictCalendarOnly
+                                placeholder="Select date"
+                                className="h-9 w-full justify-between gap-1 bg-background-primary-default px-2.5"
+                            />
+                        ) : (
+                            <BuiDateRangePicker
+                                aria-label="Entry Date Range"
+                                value={
+                                    toCalendarDate(startDateStr) && toCalendarDate(endDateStr)
+                                        ? {
+                                            start: toCalendarDate(startDateStr)!,
+                                            end: toCalendarDate(endDateStr)!,
+                                        }
+                                        : null
+                                }
+                                onChange={(range) => {
+                                    if (!range) return;
+                                    const nextStart = fromCalendarDate(range.start);
+                                    const nextEnd = fromCalendarDate(range.end);
+                                    if (nextStart === startDateStr && nextEnd === endDateStr) return;
+                                    if (isDirty && !window.confirm("You have unsaved rows. Changing date range will discard them. Continue?")) return;
+                                    setStartDateStr(nextStart);
+                                    setEndDateStr(nextEnd);
+                                }}
+                                triggerContent={
+                                    <span
+                                        className="min-w-0 flex-1 truncate text-start text-caption-1-medium tabular-nums text-text-primary"
+                                        title={`${startDateStr} to ${endDateStr}`}
+                                    >
+                                        {formatCompactDateRange(startDateStr, endDateStr)}
+                                    </span>
+                                }
+                                className="h-9 w-full min-w-0 overflow-hidden gap-1.5 bg-background-primary-default px-2.5"
+                            />
+                        )}
+                    </div>
+
+                    <div className="flex h-[34px] w-full items-center justify-between gap-1 rounded-2lg bg-background-inner-default px-1.5 py-1 shadow-card">
+                        {(isMIS || isBackdoor || isExecutive) ? (
+                            <SegmentedControl
+                                aria-label="Data Mode"
+                                selectedKeys={new Set([entryMode])}
+                                onSelectionChange={(keys) => {
+                                    const next = Array.from(keys)[0] as 'monthly' | 'daily' | undefined;
+                                    if (!next || next === entryMode) return;
+                                    if (isDirty && !window.confirm("You have unsaved rows. Switching mode will discard them. Continue?")) return;
+                                    setEntryMode(next);
+                                    const today = new Date().toISOString().split('T')[0];
+                                    if (next === 'monthly') {
+                                        setDateStr(today >= '2026-01-01' ? today.substring(0, 7) + '-01' : '2026-01-01');
+                                    } else {
+                                        setDateStr(today >= '2026-01-01' ? today : '2026-01-01');
                                     }
-                                    return (targetObj?.targetAmount || branchDetails?.monthlyTarget || 0).toLocaleString('en-IN');
+                                }}
+                                className="p-0.5"
+                            >
+                                <SegmentedControlItem id="monthly" className="px-1.5 py-0.5 text-caption-2-medium">
+                                    Month
+                                </SegmentedControlItem>
+                                <SegmentedControlItem id="daily" className="px-1.5 py-0.5 text-caption-2-medium">
+                                    Daily
+                                </SegmentedControlItem>
+                            </SegmentedControl>
+                        ) : (
+                            <span className="px-1 text-caption-1-semibold text-text-primary">
+                                {entryMode === 'daily' ? 'Daily' : 'Monthly'}
+                            </span>
+                        )}
+
+                        {entryMode === 'daily' && (
+                            <SegmentedControl
+                                aria-label="Date Selection Mode"
+                                selectedKeys={new Set([dateSelectionType])}
+                                onSelectionChange={(keys) => {
+                                    const next = Array.from(keys)[0] as 'single' | 'range' | undefined;
+                                    if (!next || next === dateSelectionType) return;
+                                    if (isDirty && !window.confirm("You have unsaved rows. Switching date mode will discard them. Continue?")) return;
+                                    setDateSelectionType(next);
+                                }}
+                                className="p-0.5"
+                            >
+                                <SegmentedControlItem id="single" className="px-1.5 py-0.5 text-caption-2-medium">
+                                    1D
+                                </SegmentedControlItem>
+                                <SegmentedControlItem id="range" className="px-1.5 py-0.5 text-caption-2-medium">
+                                    Range
+                                </SegmentedControlItem>
+                            </SegmentedControl>
+                        )}
+                    </div>
+                </section>
+
+                {/* Card 4: 40% Left (Projection, Total Login, Status) / 60% Right (Record Actions) */}
+                <section className="grid min-h-[160px] min-w-0 grid-cols-1 gap-3 rounded-2xl bg-background-secondary-default p-2 sm:col-span-2 sm:grid-cols-[2fr_3fr] lg:col-span-1">
+                    {/* Left 40%: Projection (+ circle button), Stacked Figures & Bottom-Right Status Text */}
+                    <div className="flex min-w-0 flex-col justify-between gap-2 px-2 py-1 sm:border-e sm:border-border-button-hover sm:pe-3.5">
+                        {/* Block 1: Projection title & compact figure (roomy spacing) + circular + button */}
+                        <div className="flex items-start justify-between gap-2">
+                            <div className="flex min-w-0 flex-col gap-1.5">
+                                <span className="truncate text-body-medium text-status-yellow-text">
+                                    Projection
+                                </span>
+                                <p
+                                    className="whitespace-nowrap text-title-3-semibold tabular-nums text-text-primary"
+                                    title={`₹${projectionDisplayAmount.toLocaleString('en-IN')}`}
+                                >
+                                    {formatCompactInr(projectionDisplayAmount)}
+                                </p>
+                            </div>
+
+                            <BuiButton
+                                iconOnly
+                                variant="primary"
+                                size="small"
+                                leadingIcon={RiAddLine}
+                                aria-label="Mark Projection"
+                                title="Mark Projection"
+                                onClick={handleOpenProjection}
+                                className="size-8 shrink-0 rounded-full bg-gradient-to-br from-accent-500 to-accent-700 text-text-white shadow-xs ring-1 ring-white/10"
+                            />
+                        </div>
+
+                        <div aria-hidden className="h-px w-full bg-border-button-hover" />
+
+                        {/* Block 2: Total Login title pushed cleanly up with roomy spacing above figure */}
+                        <div className="flex flex-col gap-1.5 pb-0.5">
+                            <span className="truncate text-body-medium text-status-yellow-text">
+                                Total Login ({items.length})
+                            </span>
+                            <div className="flex items-baseline justify-between gap-2">
+                                <p
+                                    className="whitespace-nowrap text-title-3-semibold tabular-nums text-text-primary"
+                                    title={`₹${totalLoginAmount.toLocaleString('en-IN')}`}
+                                >
+                                    {formatCompactInr(totalLoginAmount)}
+                                </p>
+
+                                {isProjectionLodged ? (
+                                    <span className="shrink-0 text-caption-1-semibold text-status-lime-text">
+                                        Logged
+                                    </span>
+                                ) : (() => {
+                                    const now = new Date();
+                                    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+                                    const isMissed = dateStr < todayIso || (dateStr === todayIso && (isTimeLocked || isSunday));
+                                    return isMissed ? (
+                                        <span className="shrink-0 text-caption-1-semibold text-status-rose-text">
+                                            Missed
+                                        </span>
+                                    ) : (
+                                        <span className="shrink-0 text-caption-1-medium text-text-tertiary">
+                                            Pending
+                                        </span>
+                                    );
                                 })()}
                             </div>
                         </div>
+                    </div>
 
-                        {/* Divider */}
-                        <div className="hidden md:block w-px h-12 bg-slate-200 dark:bg-slate-800 mx-2"></div>
-                        <div className="md:hidden h-px w-full bg-slate-200 dark:bg-slate-800 my-1"></div>
-
-                        {/* Totals */}
-                        <div className="flex flex-col w-full md:min-w-[220px]">
-                            <label className="text-[10px] font-bold text-slate-500 uppercase tracking-widest mb-1.5">
-                                Totals ({entryMode === 'daily' ? 'Daily' : 'Monthly'})
-                            </label>
-                            <div className="flex items-center text-xs md:text-sm font-mono font-bold tracking-tight text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
-                                {metricCategory === 'Insurance' ? (
-                                    <>
-                                        <div className="flex items-center gap-1.5 mr-6 flex-1">
-                                            <span className="text-[10px] text-slate-400 font-sans tracking-wider">ISS</span>
-                                            ₹{insuranceIssued.toLocaleString('en-IN')}
-                                        </div>
-                                        <div className="flex items-center gap-1.5 flex-1">
-                                            <span className="text-[10px] text-slate-400 font-sans tracking-wider">NOT</span>
-                                            ₹{insuranceNotIssued.toLocaleString('en-IN')}
-                                        </div>
-                                    </>
-                                ) : (
-                                    <>
-                                        <div className="flex items-center gap-1.5 mr-6 flex-1">
-                                            <span className="text-[10px] text-slate-400 font-sans tracking-wider">LOG</span>
-                                            ₹{metricLogin.toLocaleString('en-IN')}
-                                        </div>
-                                        <div className="flex items-center gap-1.5 flex-1">
-                                            <span className="text-[10px] text-slate-400 font-sans tracking-wider">DISB</span>
-                                            <span className="text-emerald-600 dark:text-emerald-400">₹{metricDisbursed.toLocaleString('en-IN')}</span>
-                                        </div>
-                                    </>
+                    {/* Right 60%: Record Actions Header & Aligned 2x2 Action Buttons */}
+                    <div className="flex min-w-0 flex-col justify-between gap-2 px-1 py-1">
+                        {/* Top strip: Record Actions title + optional Transfer to Daily + meaningful icon */}
+                        <div className="flex h-7 items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                                <span className="truncate text-body-medium text-status-yellow-text">
+                                    Record Actions
+                                </span>
+                                {hasExistingEntry && entryMode === 'monthly' && (user?.role === 'admin' || isBackdoor) && (
+                                    <BuiButton
+                                        variant="amber"
+                                        size="xs"
+                                        onClick={() => setIsTransferModalOpen(true)}
+                                        className="h-6 rounded-lg px-2"
+                                    >
+                                        Transfer to Daily
+                                    </BuiButton>
                                 )}
                             </div>
+
+                            <RiFileEditLine className="size-4 shrink-0 text-status-yellow-text" aria-hidden />
                         </div>
-                    </div>
 
-                    {/* Right Section: Actions */}
-                    <div className="flex flex-row overflow-x-auto pb-2 md:pb-0 hide-scrollbar items-center gap-3 w-full xl:w-auto mt-2 xl:mt-0">
-                        {!isMIS && (
-                            <label
-                                onDragOver={handleDragOver}
-                                onDragLeave={handleDragLeave}
-                                onDrop={handleDrop}
-                                className={`flex items-center justify-center gap-2 h-[36px] px-5 text-[10px] font-bold tracking-wide uppercase rounded-full border transition-all cursor-pointer shadow-sm
-                            ${!canModify || isParsing ? 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-400 opacity-50 cursor-not-allowed' : isDragging ? 'bg-indigo-50 border-indigo-500 text-indigo-700 scale-[1.02]' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-white/20'}`}
-                            >
-                                {isParsing ? <Loader2 className="animate-spin w-4 h-4" /> : <UploadCloud className="w-4 h-4 text-indigo-500" />}
-                                <span>{isParsing ? `Processing ${uploadProgress}%` : isDragging ? 'Drop Here' : 'Bulk Upload'}</span>
-                                <input
-                                    type="file"
-                                    accept=".xlsx, .xls, .csv"
-                                    className="hidden"
-                                    disabled={!canModify || isParsing}
-                                    onChange={handleFileUpload}
-                                />
-                            </label>
-                        )}
-
-                        <button
-                            onClick={() => setIsProjectionModalOpen(true)}
-                            className={`h-[36px] px-6 rounded-full border shadow-sm flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest transition-all ${isSunday
-                                    ? 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-white/5 text-slate-400 cursor-not-allowed'
-                                    : isProjectionLodged
-                                        ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800/50 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100'
-                                        : isTimeLocked
-                                            ? 'bg-slate-50 dark:bg-slate-900/50 border-slate-200 dark:border-white/5 text-slate-400 cursor-not-allowed'
-                                            : 'bg-indigo-600 hover:bg-indigo-700 border-transparent text-white shadow-[0_2px_10px_rgba(79,70,229,0.2)]'
-                                }`}
-                        >
-                            Project
-                            <span className="font-mono text-[13px] ml-1 tracking-tight">₹{(isProjectionLodged ? lodgedProjectionAmount : (branchDetails?.dailyProjection || 0)).toLocaleString('en-IN')}</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            {/* Data Grid Section */}
-            <div className="flex-1 min-h-0 bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-white/10 shadow-sm flex flex-col overflow-hidden mb-16 md:mb-16">
-                {/* Toolbar Header */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between p-2.5 px-3.5 gap-2.5 border-b border-slate-200 dark:border-white/10 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-md shrink-0 z-10">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                        <div className="flex items-center gap-2">
-                            <Layers className="w-4 h-4 text-indigo-500" />
-                            <h3 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-slate-200">
-                                Line Items
-                            </h3>
-                            <span className="px-2 py-0.5 text-[11px] font-mono font-bold rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800/60">
-                                {filteredItemsWithIndex.length}{filteredItemsWithIndex.length !== items.length ? ` of ${items.length}` : ''}
-                            </span>
-                            {totalPages > 1 && (
-                                <div className="hidden sm:flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md px-1 py-0.5 text-xs shadow-xs">
-                                    <button
-                                        type="button"
-                                        disabled={safeCurrentPage <= 1}
-                                        onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                                        className="p-0.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-25 disabled:pointer-events-none"
-                                        title="Previous Page"
+                        {/* Middle row: + Add Row & Save Record */}
+                        <div className="grid w-full grid-cols-2 gap-2">
+                            {canModify ? (
+                                <>
+                                    <BuiButton
+                                        variant="secondary"
+                                        size="xs"
+                                        leadingIcon={RiAddLine}
+                                        onClick={() => {
+                                            if (items.length === 0) {
+                                                setShowContextModal(true);
+                                            } else {
+                                                handleAddItem();
+                                            }
+                                        }}
+                                        className="h-7 w-full justify-center rounded-lg"
                                     >
-                                        <ChevronLeft className="w-3.5 h-3.5" />
-                                    </button>
-                                    <span className="font-mono text-[10px] font-bold px-1 text-slate-600 dark:text-slate-300">
-                                        Pg {safeCurrentPage}/{totalPages}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        disabled={safeCurrentPage >= totalPages}
-                                        onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                                        className="p-0.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-25 disabled:pointer-events-none"
-                                        title="Next Page"
+                                        Add Row
+                                    </BuiButton>
+
+                                    <BuiButton
+                                        variant="primary"
+                                        size="xs"
+                                        leadingIcon={isSaving ? RiLoader4Line : RiSave3Line}
+                                        disabled={isSaving || items.length === 0}
+                                        onClick={handleSubmit}
+                                        className="h-7 w-full justify-center rounded-lg"
                                     >
-                                        <ChevronRight className="w-3.5 h-3.5" />
-                                    </button>
-                                </div>
+                                        {hasExistingEntry ? 'Save Record' : 'Lodge Record'}
+                                    </BuiButton>
+                                </>
+                            ) : (
+                                <span aria-hidden className="col-span-2 h-7" />
                             )}
                         </div>
 
-                        {hasExistingEntry && (
-                            <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 rounded-md border border-emerald-500/30 flex items-center gap-1">
-                                <CheckCircle2 className="w-3 h-3" />
-                                Locked & Processed
-                            </span>
-                        )}
-                        {hasExistingEntry && hasPendingConsultant && (
-                            <span className="text-[10px] font-bold uppercase tracking-widest px-2 py-0.5 bg-amber-500/15 text-amber-600 dark:text-amber-400 rounded-md border border-amber-500/30 flex items-center gap-1" title="Entries since Aug 1, 2026 without Consultant details are unlocked for 74 hours starting Nov 5, 2026 06:00 AM">
-                                <Clock className="w-3 h-3" />
-                                Connector Unlocked ({consultantUnlockCountdown})
-                            </span>
-                        )}
+                        {/* Bottom row: Delete Row & Log Out (exact same width as row above) */}
+                        <div className="grid w-full grid-cols-2 gap-2">
+                            {hasExistingEntry && (allowDeletion || isExecutive) ? (
+                                <BuiButton
+                                    variant="danger"
+                                    size="xs"
+                                    leadingIcon={RiDeleteBinLine}
+                                    disabled={isDeleting}
+                                    onClick={() => {
+                                        setSelectedDeleteIndices(new Set(items.map((_, i) => i)));
+                                        setShowDeleteModal(true);
+                                    }}
+                                    className="h-7 w-full justify-center rounded-lg"
+                                >
+                                    Delete Row
+                                </BuiButton>
+                            ) : (
+                                <span aria-hidden />
+                            )}
 
-                        {/* Quick Status Filter Chips */}
-                        <div className="hidden sm:flex items-center gap-1 ml-2 pl-3 border-l border-slate-200 dark:border-slate-800">
-                            {[
+                            <BuiButton
+                                variant="secondary"
+                                size="xs"
+                                leadingIcon={RiLogoutBoxRLine}
+                                onClick={() => {
+                                    logout();
+                                    navigate('/');
+                                }}
+                                className="h-7 w-full justify-center rounded-lg"
+                            >
+                                Log Out
+                            </BuiButton>
+                        </div>
+                    </div>
+                </section>
+            </div>
+            </div>
+
+            {/* Full-screen backdrop */}
+            {isTableFullscreen && (
+                <div
+                    className="fixed inset-0 z-40 bg-background-full/85 backdrop-blur-xs"
+                    aria-hidden
+                    onClick={() => setIsTableFullscreen(false)}
+                />
+            )}
+
+            {/* BoardUI Data Table Section */}
+            <section
+                className={cx(
+                    'flex flex-col overflow-hidden rounded-2xl border border-border-table bg-background-primary-default transition-[max-width] duration-200 ease-out',
+                    isTableFullscreen
+                        ? 'fixed inset-3 md:inset-4 z-50 shadow-2xl'
+                        : cx(
+                              'mx-auto w-full flex-1 min-h-0',
+                              isTableWide ? 'max-w-full' : 'max-w-[1200px]',
+                          ),
+                )}
+            >
+                {/* Conditional Validation Error Alert (with Click-to-Jump) */}
+                {error && (
+                    <div className="shrink-0 flex flex-wrap items-center gap-2 border-b border-separator-border bg-background-secondary-default px-4 py-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const match = error.match(/Row (\d+)/);
+                                if (match) {
+                                    const rowNum = parseInt(match[1], 10);
+                                    if (rowNum >= 1 && rowNum <= items.length) {
+                                        const rowIdx = rowNum - 1;
+                                        let f = 'channel';
+                                        if (error.includes('Customer Name')) f = 'customerName';
+                                        else if (error.includes('Category')) f = 'category';
+                                        else if (error.includes('Product')) f = 'product';
+                                        else if (error.includes('Staff Name')) f = 'staffName';
+                                        else if (error.includes('Bank Name') || error.includes('Channel')) f = 'channel';
+                                        else if (error.includes('File Status')) f = 'fileStatus';
+                                        else if (error.includes('EMI Date')) f = 'emiDate';
+                                        else if (error.includes('Repayment Bank')) f = 'repaymentBank';
+                                        scrollToRowAndField(rowIdx, f);
+                                    }
+                                }
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-2lg border border-border-error-default bg-background-tertiary-error px-3 py-1 text-caption-1-medium text-text-error-primary transition-colors cursor-pointer"
+                            title="Click to jump directly to this row and field"
+                        >
+                            <AlertCircle className="size-3.5 shrink-0" />
+                            <span className="max-w-xs md:max-w-lg truncate">{error}</span>
+                            {error.includes('Row ') && (
+                                <span className="shrink-0 text-caption-2-semibold underline ms-1">
+                                    Jump ↗
+                                </span>
+                            )}
+                        </button>
+                    </div>
+                )}
+
+                {/* BoardUI Table Toolbar (Total Results + Status Filter + Pill Search) */}
+                <div className="flex w-full shrink-0 flex-col items-start justify-between gap-3 px-4 py-3 sm:flex-row sm:items-center">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <div className="flex flex-col justify-center gap-0.5">
+                            <p className="text-caption-1-regular whitespace-nowrap text-text-tertiary">
+                                Total Results
+                            </p>
+                            <p className="text-body-medium whitespace-nowrap text-text-primary tabular-nums">
+                                {filteredItemsWithIndex.length.toLocaleString('en-IN')}{' '}
+                                {filteredItemsWithIndex.length === 1 ? 'record' : 'records'}
+                                {filteredItemsWithIndex.length !== items.length && (
+                                    <span className="text-text-tertiary"> of {items.length}</span>
+                                )}
+                            </p>
+                        </div>
+
+                        {hasExistingEntry && hasPendingConsultant && (
+                            <Chip
+                                variant="caption"
+                                color="yellow"
+                                title="Entries since Aug 1, 2026 without Consultant details are unlocked for 120 hours starting Nov 5, 2026 06:00 AM"
+                                className="gap-1 py-1"
+                            >
+                                <RiTimeLine className="size-3.5 shrink-0" aria-hidden />
+                                <span>Connector Unlocked ({consultantUnlockCountdown})</span>
+                            </Chip>
+                        )}
+                    </div>
+
+                    {/* Right Toolbar Controls: Status Filter + BoardUI Pill Search */}
+                    <div className="flex w-full flex-wrap items-center justify-end gap-2.5 sm:w-auto">
+                        {(() => {
+                            const statusTabs = [
                                 { id: 'ALL', label: 'All' },
                                 { id: 'Login', label: 'Login' },
                                 { id: 'Sold', label: 'Sold' },
@@ -2514,140 +3332,187 @@ export default function DataEntryTerminal() {
                                 { id: 'Disbursed', label: 'Disbursed' },
                                 { id: 'Customer Reject', label: 'Cust Reject' },
                                 { id: 'Rejected', label: 'Bank Rejected' },
-                            ].map((chip) => {
-                                const count = chip.id === 'ALL'
-                                    ? categoryScopedItems.length
-                                    : categoryScopedItems.filter(i => {
-                                        const fs = (i.fileStatus || '') as string;
-                                        if (chip.id === 'Disbursed') return (fs === 'Disbursed' || fs === 'Issued' || fs === 'POLICY ISSUED');
-                                        if (chip.id === 'Sold') return (fs === 'Sold' || (i.category === 'Forex' && (fs === 'Disbursed' || fs === 'Sold')));
-                                        return fs === chip.id;
-                                    }).length;
-                                if (count === 0 && chip.id !== 'ALL' && statusFilter !== chip.id) return null;
+                            ]
+                                .map((tab) => {
+                                    const count =
+                                        tab.id === 'ALL'
+                                            ? categoryScopedItems.length
+                                            : categoryScopedItems.filter((i) => {
+                                                  const fs = (i.fileStatus || '') as string;
+                                                  if (tab.id === 'Disbursed') return fs === 'Disbursed' || fs === 'Issued' || fs === 'POLICY ISSUED';
+                                                  if (tab.id === 'Sold') return fs === 'Sold' || (i.category === 'Forex' && (fs === 'Disbursed' || fs === 'Sold'));
+                                                  return fs === tab.id;
+                                              }).length;
+                                    return { ...tab, count };
+                                })
+                                .filter((tab) => tab.id === 'ALL' || tab.count > 0 || statusFilter === tab.id);
 
-                                const isActive = statusFilter === chip.id;
-                                return (
-                                    <button
-                                        type="button"
-                                        key={chip.id}
-                                        onClick={() => setStatusFilter(chip.id)}
-                                        className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider rounded-lg transition-all flex items-center gap-1.5 ${isActive
-                                                ? 'bg-indigo-600 text-white shadow-sm  scale-[1.02]'
-                                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-400 border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                                            }`}
+                            return (
+                                <>
+                                    <SegmentedControl
+                                        aria-label="Filter by status"
+                                        selectedKeys={new Set([statusFilter])}
+                                        onSelectionChange={(keys) => {
+                                            const next = Array.from(keys)[0] as string | undefined;
+                                            if (next) setStatusFilter(next);
+                                        }}
+                                        className="hidden sm:inline-flex"
                                     >
-                                        <span>{chip.label}</span>
-                                        <span className={`text-[9px] px-1 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}>
-                                            {count}
-                                        </span>
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
+                                        {statusTabs.map((tab) => (
+                                            <SegmentedControlItem
+                                                key={tab.id}
+                                                id={tab.id}
+                                                className="gap-1.5 px-2.5 py-1 text-caption-1-medium"
+                                            >
+                                                <span>{tab.label}</span>
+                                                <span className="text-caption-2-medium tabular-nums text-text-tertiary">
+                                                    {tab.count}
+                                                </span>
+                                            </SegmentedControlItem>
+                                        ))}
+                                    </SegmentedControl>
 
-                    {/* Live Search Bar */}
-                    <div className="flex items-center gap-2 w-full lg:w-auto">
-                        <div className="relative flex-1 lg:w-72">
-                            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                            <Input
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                placeholder="Search customer, tracking #, RM..."
-                                className="h-[34px] pl-9 pr-8 text-xs bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 rounded-lg focus:ring-1 focus:ring-indigo-500 font-medium placeholder:text-slate-400"
+                                    <div className="sm:hidden">
+                                        <BuiSelect
+                                            aria-label="Filter by status"
+                                            size="sm"
+                                            selectedKey={statusFilter}
+                                            onSelectionChange={(k) => setStatusFilter(String(k))}
+                                            className="w-[132px]"
+                                        >
+                                            {statusTabs.map((tab) => (
+                                                <BuiSelectItem key={tab.id} id={tab.id} textValue={tab.label}>
+                                                    {tab.label} ({tab.count})
+                                                </BuiSelectItem>
+                                            ))}
+                                        </BuiSelect>
+                                    </div>
+                                </>
+                            );
+                        })()}
+
+                        {/* 3 BoardUI Table View & Confidential Export Controls */}
+                        <div className="inline-flex items-center gap-1.5">
+                            <BuiIconButton
+                                size="small"
+                                icon={isTableWide ? RiContractLeftRightLine : RiExpandLeftRightLine}
+                                aria-label={isTableWide ? 'Restore standard table width' : 'Expand table width'}
+                                title={isTableWide ? 'Restore standard table width' : 'Expand table width'}
+                                onClick={() => {
+                                    if (isTableFullscreen) {
+                                        setIsTableFullscreen(false);
+                                        setIsTableWide(true);
+                                    } else {
+                                        setIsTableWide((prev) => !prev);
+                                    }
+                                }}
+                                className={cx(
+                                    isTableWide && !isTableFullscreen && 'border-accent-500 bg-status-blue-background text-status-blue-text hover:bg-status-blue-background',
+                                )}
                             />
-                            {searchQuery && (
-                                <button
-                                    type="button"
-                                    onClick={() => setSearchQuery('')}
-                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                                >
-                                    <X className="w-3 h-3" />
-                                </button>
-                            )}
+                            <BuiIconButton
+                                size="small"
+                                icon={RiDownload2Line}
+                                aria-label="Export confidential table"
+                                title="Export table (Confidential · Audited)"
+                                disabled={filteredItemsWithIndex.length === 0}
+                                onClick={() => setIsExportModalOpen(true)}
+                            />
+                            <BuiIconButton
+                                size="small"
+                                icon={isTableFullscreen ? RiFullscreenExitLine : RiFullscreenLine}
+                                aria-label={isTableFullscreen ? 'Exit full screen' : 'Full screen table'}
+                                title={isTableFullscreen ? 'Exit full screen (Esc)' : 'Full screen table'}
+                                onClick={() => setIsTableFullscreen((prev) => !prev)}
+                                className={cx(
+                                    isTableFullscreen && 'border-accent-500 bg-status-blue-background text-status-blue-text hover:bg-status-blue-background',
+                                )}
+                            />
                         </div>
 
-                        {/* Mobile Dropdown Filter */}
-                        <div className="sm:hidden">
-                            <select
-                                value={statusFilter}
-                                onChange={(e) => setStatusFilter(e.target.value)}
-                                className="h-[34px] text-xs px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 outline-none font-bold"
-                            >
-                                <option value="ALL">All Status</option>
-                                <option value="Login">Login</option>
-                                <option value="Sold">Sold</option>
-                                <option value="Sanctioned">Sanctioned</option>
-                                <option value="Disbursed">Disbursed</option>
-                                <option value="Customer Reject">Customer Reject</option>
-                                <option value="Rejected">Rejected</option>
-                            </select>
-                        </div>
+                        <BuiSearchField
+                            aria-label="Search records"
+                            size="small"
+                            shape="pill"
+                            value={searchQuery}
+                            onChange={setSearchQuery}
+                            placeholder="Search customer, tracking #, RM..."
+                            className="flex-1 sm:w-[248px] sm:flex-none"
+                            fieldClassName="bg-background-secondary-default"
+                        />
                     </div>
                 </div>
 
+                {/* BoardUI Table Container */}
                 <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden">
                     {isLoadingExisting ? (
-                        <div className="flex justify-center items-center h-full min-h-[200px]"><Loader2 className="animate-spin text-slate-300" /></div>
+                        <div className="flex h-full min-h-[200px] items-center justify-center">
+                            <SpinnerGlyph size="lg" className="text-accent-500" />
+                        </div>
                     ) : (
-                        <Table className="min-w-max border-collapse data-grid-table" containerClassName="flex-1 h-full overflow-auto">
-                            <TableHeader className="bg-slate-50 dark:bg-slate-900 sticky top-0 z-20 box-border border-b border-slate-200 dark:border-slate-800 shadow-xs">
-                                <TableRow className="bg-slate-50 dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-900">
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-3.5 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">1. Customer Name</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">2. Category</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">3. Product</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">4. Login Amount (₹)</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[230px] border-b border-slate-200 dark:border-slate-800">5. Staff Name</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[200px] border-b border-slate-200 dark:border-slate-800">6. Login Date</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[250px] border-b border-slate-200 dark:border-slate-800">7. Relationship Manager Name</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">8. Tracking Number</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">9. Channel Partner</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">10. Branch</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[210px] border-b border-slate-200 dark:border-slate-800">11. Customer DOB</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[210px] border-b border-slate-200 dark:border-slate-800">12. Customer Phone No.</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">13. Customer Email ID</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[280px] border-b border-slate-200 dark:border-slate-800">14. Customer Address</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">15. Firm Name</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">16. File Status</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">17. Sanctioned (₹)</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">18. Disbursed (₹)</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[210px] border-b border-slate-200 dark:border-slate-800">19. Disbursed Dt</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[210px] border-b border-slate-200 dark:border-slate-800">20. EMI Date</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">21. Repayment Bank</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[230px] border-b border-slate-200 dark:border-slate-800">22. Manager Name</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[220px] border-b border-slate-200 dark:border-slate-800">23. Consultant Name</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[260px] border-b border-slate-200 dark:border-slate-800">24. Consultant Email ID</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[240px] border-b border-slate-200 dark:border-slate-800">25. Rejection Remark</TableHead>
-                                    <TableHead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-900 text-[11px] font-bold py-4 px-4 uppercase tracking-wider text-slate-500 dark:text-slate-400 min-w-[180px] border-b border-slate-200 dark:border-slate-800 text-right">Actions</TableHead>
+                        <Table className="bui-table bui-table-sm min-w-max border-collapse data-grid-table" containerClassName="flex-1 h-full overflow-auto">
+                            <TableHeader className="sticky top-0 z-20 bg-background-secondary-default">
+                                <TableRow className="bg-background-secondary-default hover:bg-background-secondary-default">
+                                    <TableHead className="sticky top-0 z-20 min-w-[276px] border-y border-separator-border bg-background-secondary-default px-3.5 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Customer</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[180px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Category</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[220px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Product</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[170px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Login Amt (₹)</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[215px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Staff Name</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[180px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Login Date</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[220px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">RM Name</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[210px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Tracking #</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[220px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Channel Partner</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[190px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Branch</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[185px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Customer DOB</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[185px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Phone No.</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[220px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Email ID</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[250px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Address</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[210px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Firm Name</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[195px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">File Status</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[180px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Sanctioned (₹)</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[180px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Disbursed (₹)</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[185px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Disbursed Dt</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[185px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">EMI Date</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[235px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Repayment Bank</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[205px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Manager</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[200px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Consultant</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[235px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Consultant Email</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[220px] border-y border-separator-border bg-background-secondary-default px-3 py-2.5 text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Rejection Remark</TableHead>
+                                    <TableHead className="sticky top-0 z-20 min-w-[160px] border-y border-separator-border bg-background-secondary-default px-3.5 py-2.5 text-end text-body-2-medium font-medium normal-case tracking-normal text-text-tertiary">Actions</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {filteredItemsWithIndex.length === 0 ? (
                                     <TableRow>
                                         <TableCell colSpan={26} className="p-0 border-0 h-0">
-                                            <div className="absolute inset-0 flex flex-col items-center justify-center p-12 text-slate-400 text-xs font-medium z-0 pointer-events-none gap-1.5" style={{ top: '50px' }}>
+                                            <div className="pointer-events-none absolute inset-0 z-0 flex flex-col items-center justify-center gap-1.5 p-12 text-center" style={{ top: '44px' }}>
                                                 {items.length === 0 ? (
-                                                    <span>No items formulated for {dateSelectionType === 'range' ? `${startDateStr} to ${endDateStr}` : dateStr}</span>
+                                                    <span className="text-body-medium text-text-tertiary">
+                                                        No records found for {dateSelectionType === 'range' ? `${startDateStr} to ${endDateStr}` : dateStr}
+                                                    </span>
                                                 ) : (
                                                     <>
-                                                        <span className="font-semibold text-slate-600 dark:text-slate-300">No matching line items found</span>
-                                                        <span className="text-[11px] text-slate-400">Clear search query or status filter to view all {items.length} items</span>
+                                                        <span className="text-body-medium text-text-primary">No matching records found</span>
+                                                        <span className="text-caption-1-medium text-text-tertiary">
+                                                            Clear your search or status filter to view all {items.length} records
+                                                        </span>
                                                     </>
                                                 )}
                                             </div>
                                         </TableCell>
                                     </TableRow>
                                 ) : (
-                                    paginatedItemsWithIndex.map(({ item, originalIndex }) => {
+                                    paginatedItemsWithIndex.map(({ item, originalIndex }, pageRowIndex) => {
                                         const isLoan = item.category === 'Loan' || (!item.category && item.product);
                                         const isInsurance = item.category === 'Insurance';
                                         const isForex = item.category === 'Forex';
                                         const hasDisbursedAmount = Number(item.disbursedAmount) > 0 || (isForex && Number(item.amount) > 0);
                                         const hasDisbursedDate = Boolean(item.disbursedDate && item.disbursedDate.trim() !== '') || (isForex && Boolean(item.date));
                                         const hasEmiDate = Boolean(item.emiDate && item.emiDate.trim() !== '' && item.emiDate !== '-');
+                                        const hasRepaymentBank = Boolean(item.repaymentBank && item.repaymentBank.trim() !== '' && item.repaymentBank !== '-');
 
                                         const isFullyCompletedDisbursement = isLoan
-                                            ? (item.fileStatus === 'Disbursed' && hasDisbursedAmount && hasDisbursedDate && hasEmiDate)
+                                            ? (item.fileStatus === 'Disbursed' && hasDisbursedAmount && hasDisbursedDate && hasEmiDate && hasRepaymentBank)
                                             : isInsurance
                                                 ? ((item.fileStatus === 'Issued' || item.fileStatus === 'POLICY ISSUED') && hasDisbursedDate)
                                                 : isForex
@@ -2659,82 +3524,145 @@ export default function DataEntryTerminal() {
                                         const isFieldDisabled = (!canModify && !item.isManual) || isRowFrozen;
 
                                         return (
-                                            <TableRow key={originalIndex} className={`transition-colors border-b border-slate-900/5 dark:border-white/5 ${isRowFrozen ? 'bg-slate-50/50 dark:bg-slate-900/40 opacity-90' : 'hover:bg-slate-100 dark:hover:bg-slate-800/80'}`}>
-                                                {/* 1. Customer Name */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                            <TableRow
+                                                key={originalIndex}
+                                                className={cx(
+                                                    'border-b border-separator-border transition-colors duration-150',
+                                                    isRowFrozen
+                                                        ? 'bg-background-secondary-default/40'
+                                                        : 'hover:bg-background-primary-hover'
+                                                )}
+                                            >
+                                                {/* 1. Customer Name with BoardUI Avatar Portrait */}
+                                                <TableCell className="py-2.5 px-3 align-middle">
+                                                    <div className="flex items-center gap-2.5">
+                                                        <CustomerAvatar name={item.customerName} colorIndex={pageRowIndex} />
+                                                        <div className="min-w-0 flex-1">
+                                                            {(() => {
+                                                                const effectiveRowDate = (item as any)._entryDate || item.date || (dateSelectionType === 'range' ? endDateStr : dateStr);
+                                                                const isCustomerDropdownActive = entryMode === 'daily'
+                                                                    ? effectiveRowDate >= '2026-11-16'
+                                                                    : dateStr >= '2026-11';
+
+                                                                if (isCustomerDropdownActive) {
+                                                                    const customerOpts = getScopedCustomerOptions(item.branchLocation);
+                                                                    return (
+                                                                        <CustomerSearchSelect
+                                                                            id={`cell-row-${originalIndex}-customerName`}
+                                                                            disabled={isFieldDisabled}
+                                                                            value={item.customerName || ''}
+                                                                            onChange={(val) => handleUpdateItem(originalIndex, 'customerName', val)}
+                                                                            options={customerOpts}
+                                                                            isInvalid={isFieldMissing(item, 'customerName')}
+                                                                            placeholder="Select customer"
+                                                                            searchPlaceholder="Search customer..."
+                                                                            size="sm"
+                                                                            ariaLabel="Customer Name"
+                                                                        />
+                                                                    );
+                                                                }
+
+                                                                return (
+                                                                    <Input
+                                                                        disabled={isFieldDisabled}
+                                                                        type="text"
+                                                                        className={cx(
+                                                                            'h-[34px] rounded-2lg text-body-2-medium bg-background-primary-default text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary',
+                                                                            isFieldMissing(item, 'customerName')
+                                                                                ? 'border border-border-error-default focus:ring-border-error-default'
+                                                                                : 'border border-border-button-default'
+                                                                        )}
+                                                                        value={item.customerName || ''}
+                                                                        onChange={(e) => handleUpdateItem(originalIndex, 'customerName', e.target.value)}
+                                                                    />
+                                                                );
+                                                            })()}
+                                                        </div>
+                                                    </div>
+                                                </TableCell>
+
+                                                {/* 2. Category — BoardUI Select with Dashboard Chart Halo Dots */}
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     {(() => {
-                                                        const effectiveRowDate = (item as any)._entryDate || item.date || (dateSelectionType === 'range' ? endDateStr : dateStr);
-                                                        const isCustomerDropdownActive = entryMode === 'daily'
-                                                            ? effectiveRowDate >= '2026-11-16'
-                                                            : dateStr >= '2026-11';
-
-                                                        if (isCustomerDropdownActive) {
-                                                            const customerOpts = getScopedCustomerOptions(item.branchLocation);
-                                                            return (
-                                                                <CustomerSearchSelect
-                                                                    id={`cell-row-${originalIndex}-customerName`}
-                                                                    disabled={isFieldDisabled}
-                                                                    value={item.customerName || ''}
-                                                                    onChange={(val) => handleUpdateItem(originalIndex, 'customerName', val)}
-                                                                    options={customerOpts}
-                                                                    isInvalid={isFieldMissing(item, 'customerName')}
-                                                                    placeholder="Select customer"
-                                                                    searchPlaceholder="Search customer..."
-                                                                    size="sm"
-                                                                    ariaLabel="Customer Name"
-                                                                />
-                                                            );
-                                                        }
-
+                                                        const activeCat = getCategoryOption(item.category || 'Loan');
                                                         return (
-                                                            <Input
-                                                                disabled={isFieldDisabled}
-                                                                type="text"
-                                                                className={`h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:text-slate-100 disabled:opacity-50 ${isFieldMissing(item, 'customerName') ? 'border-red-500/50 focus:border-red-500 border' : 'dark:border-white/10 border-transparent'}`}
-                                                                value={item.customerName || ''}
-                                                                onChange={(e) => handleUpdateItem(originalIndex, 'customerName', e.target.value)}
-                                                            />
+                                                            <BuiSelect
+                                                                aria-label="Category"
+                                                                size="sm"
+                                                                isDisabled={isFieldDisabled}
+                                                                selectedKey={item.category || 'Loan'}
+                                                                onSelectionChange={(k) => handleUpdateItem(originalIndex, 'category', String(k))}
+                                                                className="w-full"
+                                                                triggerClassName={cx(
+                                                                    TABLE_SELECT_TRIGGER,
+                                                                    isFieldMissing(item, 'category') && 'border-border-error-default focus-visible:ring-border-error-default'
+                                                                )}
+                                                                renderValue={() => (
+                                                                    <span className="inline-flex items-center gap-2 min-w-0">
+                                                                        <HaloDot haloClass={activeCat.haloClass} dotClass={activeCat.dotClass} />
+                                                                        <span className="truncate">{activeCat.label}</span>
+                                                                    </span>
+                                                                )}
+                                                            >
+                                                                {CATEGORY_OPTIONS.map((cat) => (
+                                                                    <BuiSelectItem key={cat.id} id={cat.id} textValue={cat.label}>
+                                                                        <span className="inline-flex items-center gap-2">
+                                                                            <HaloDot haloClass={cat.haloClass} dotClass={cat.dotClass} />
+                                                                            <span>{cat.label}</span>
+                                                                        </span>
+                                                                    </BuiSelectItem>
+                                                                ))}
+                                                            </BuiSelect>
                                                         );
                                                     })()}
                                                 </TableCell>
 
-                                                {/* 2. Category */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <select
-                                                        disabled={isFieldDisabled}
-                                                        className={`w-full h-[34px] bg-white dark:bg-slate-900/50 border px-2 text-xs rounded shadow-none text-slate-900 dark:text-slate-200 disabled:opacity-50 ${isFieldMissing(item, 'category') ? 'border-red-500/50 focus:border-red-500' : 'border-slate-200 dark:border-white/10'}`}
-                                                        value={item.category || 'Loan'}
-                                                        onChange={(e) => handleUpdateItem(originalIndex, 'category', e.target.value)}
-                                                    >
-                                                        <option value="Loan">Loan</option>
-                                                        <option value="Insurance">Insurance</option>
-                                                        <option value="Forex">Forex</option>
-                                                        <option value="Consultancy">Consulting</option>
-                                                        <option value="Investments">Investments</option>
-                                                    </select>
-                                                </TableCell>
-
-                                                {/* 3. Product */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <select
-                                                        disabled={isFieldDisabled}
-                                                        className={`w-full h-[34px] bg-white dark:bg-slate-900/50 border px-2 text-xs rounded shadow-none text-slate-900 dark:text-slate-200 disabled:opacity-50 ${isFieldMissing(item, 'product') ? 'border-red-500/50 focus:border-red-500' : 'border-slate-200 dark:border-white/10'}`}
-                                                        value={item.product || ''}
-                                                        onChange={(e) => handleUpdateItem(originalIndex, 'product', e.target.value)}
-                                                    >
-                                                        <option value="">Select...</option>
-                                                        {allowedProducts(item.category || 'Loan').map((p: any) => (
-                                                            <option key={p.id} value={p.name}>{p.name}</option>
-                                                        ))}
-                                                    </select>
+                                                {/* 3. Product — BoardUI Select */}
+                                                <TableCell className="py-2 px-2 align-middle">
+                                                    {(() => {
+                                                        const prodList = allowedProducts(item.category || 'Loan');
+                                                        const currentProd = item.product || '';
+                                                        const hasCurrent = currentProd && prodList.some((p: any) => p.name === currentProd);
+                                                        return (
+                                                            <BuiSelect
+                                                                aria-label="Product"
+                                                                size="sm"
+                                                                placeholder="Select product..."
+                                                                isDisabled={isFieldDisabled}
+                                                                selectedKey={currentProd || null}
+                                                                onSelectionChange={(k) => handleUpdateItem(originalIndex, 'product', String(k))}
+                                                                className="w-full"
+                                                                triggerClassName={cx(
+                                                                    TABLE_SELECT_TRIGGER,
+                                                                    isFieldMissing(item, 'product') && 'border-border-error-default focus-visible:ring-border-error-default'
+                                                                )}
+                                                            >
+                                                                {currentProd && !hasCurrent && (
+                                                                    <BuiSelectItem id={currentProd} textValue={currentProd}>
+                                                                        {currentProd}
+                                                                    </BuiSelectItem>
+                                                                )}
+                                                                {prodList.map((p: any) => (
+                                                                    <BuiSelectItem key={p.id} id={p.name} textValue={p.name}>
+                                                                        {p.name}
+                                                                    </BuiSelectItem>
+                                                                ))}
+                                                            </BuiSelect>
+                                                        );
+                                                    })()}
                                                 </TableCell>
 
                                                 {/* 4. Login Amount (₹) */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <NumericFormat
                                                         customInput={Input}
                                                         disabled={isFieldDisabled}
-                                                        className={`h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:text-slate-100 disabled:opacity-50 ${isFieldMissing(item, 'amount') ? 'border-red-500/50 focus:border-red-500 border' : 'dark:border-white/10 border-transparent'}`}
+                                                        className={cx(
+                                                            'h-[34px] rounded-2lg text-body-2-medium tabular-nums bg-background-primary-default text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary',
+                                                            isFieldMissing(item, 'amount')
+                                                                ? 'border border-border-error-default focus:ring-border-error-default'
+                                                                : 'border border-border-button-default'
+                                                        )}
                                                         value={item.amount === 0 ? '' : item.amount}
                                                         onValueChange={(values) => handleUpdateItem(originalIndex, 'amount', values.floatValue || 0)}
                                                         thousandSeparator=","
@@ -2742,136 +3670,202 @@ export default function DataEntryTerminal() {
                                                     />
                                                 </TableCell>
 
-                                                {/* 5. Staff Name */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    {branchStaff.length > 0 ? (
-                                                        <select
-                                                            disabled={isFieldDisabled}
-                                                            value={item.staffName || ''}
-                                                            onChange={(e) => handleUpdateItem(originalIndex, 'staffName', e.target.value)}
-                                                            className={`h-[34px] w-full text-xs rounded-md px-2 bg-white dark:bg-slate-900/50 text-slate-900 dark:text-slate-100 disabled:opacity-50 border outline-none focus:ring-1 focus:ring-indigo-500 ${isFieldMissing(item, 'staffName')
-                                                                    ? 'border-red-500/50'
-                                                                    : 'border-slate-200 dark:border-white/10'
-                                                                }`}
-                                                        >
-                                                            <option value="">— Select Staff —</option>
-                                                            {branchStaff.map(m => (
-                                                                <option key={m.id} value={m.name}>{m.name}</option>
-                                                            ))}
-                                                        </select>
-                                                    ) : (
+                                                {/* 5. Staff Name — BoardUI Select with Unique Chart-Color Dots & Saved Tag Pill */}
+                                                <TableCell className="py-2 px-2 align-middle">
+                                                    {branchStaff.length > 0 ? (() => {
+                                                        const normalizedStaff = normalizeEmployeeName(item.staffName);
+                                                        const hasStaff = normalizedStaff && branchStaff.some((m) => m.name === normalizedStaff);
+                                                        const selectedPalette = normalizedStaff ? getStaffColorToken(normalizedStaff) : null;
+                                                        return (
+                                                            <BuiSelect
+                                                                aria-label="Staff Name"
+                                                                size="sm"
+                                                                placeholder="Select staff..."
+                                                                isDisabled={isFieldDisabled}
+                                                                selectedKey={normalizedStaff || null}
+                                                                onSelectionChange={(k) => handleUpdateItem(originalIndex, 'staffName', String(k))}
+                                                                className="w-full"
+                                                                triggerClassName={cx(
+                                                                    'h-[34px] w-full bg-background-primary-default disabled:bg-transparent disabled:border-transparent disabled:shadow-none',
+                                                                    isFieldMissing(item, 'staffName') && 'border-border-error-default focus-visible:ring-border-error-default'
+                                                                )}
+                                                                renderValue={
+                                                                    normalizedStaff && selectedPalette
+                                                                        ? () => (
+                                                                              <span
+                                                                                  className={cx(
+                                                                                      'inline-flex max-w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-caption-1-semibold whitespace-nowrap',
+                                                                                      selectedPalette.tagClass,
+                                                                                  )}
+                                                                              >
+                                                                                  <span className={cx('size-1.5 shrink-0 rounded-full', selectedPalette.dotClass)} aria-hidden />
+                                                                                  <span className="truncate">{normalizedStaff}</span>
+                                                                              </span>
+                                                                          )
+                                                                        : undefined
+                                                                }
+                                                            >
+                                                                {normalizedStaff && !hasStaff && (() => {
+                                                                    const pal = getStaffColorToken(normalizedStaff);
+                                                                    return (
+                                                                        <BuiSelectItem id={normalizedStaff} textValue={normalizedStaff}>
+                                                                            <span className="inline-flex items-center gap-2">
+                                                                                <HaloDot haloClass={pal.haloClass} dotClass={pal.dotClass} />
+                                                                                <span>{normalizedStaff}</span>
+                                                                            </span>
+                                                                        </BuiSelectItem>
+                                                                    );
+                                                                })()}
+                                                                {branchStaff.map((m) => {
+                                                                    const pal = getStaffColorToken(m.name);
+                                                                    return (
+                                                                        <BuiSelectItem key={m.id} id={m.name} textValue={m.name}>
+                                                                            <span className="inline-flex items-center gap-2">
+                                                                                <HaloDot haloClass={pal.haloClass} dotClass={pal.dotClass} />
+                                                                                <span>{m.name}</span>
+                                                                            </span>
+                                                                        </BuiSelectItem>
+                                                                    );
+                                                                })}
+                                                            </BuiSelect>
+                                                        );
+                                                    })() : (
                                                         <Input
                                                             disabled={isFieldDisabled}
                                                             type="text"
-                                                            className={`h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:text-slate-100 disabled:opacity-50 ${isFieldMissing(item, 'staffName') ? 'border-red-500/50 focus:border-red-500 border' : 'dark:border-white/10 border-transparent'
-                                                                }`}
+                                                            className={cx(
+                                                                'h-[34px] rounded-2lg text-body-2-medium bg-background-primary-default text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary',
+                                                                isFieldMissing(item, 'staffName')
+                                                                    ? 'border border-border-error-default focus:ring-border-error-default'
+                                                                    : 'border border-border-button-default'
+                                                            )}
                                                             value={item.staffName || ''}
                                                             onChange={(e) => handleUpdateItem(originalIndex, 'staffName', e.target.value)}
                                                         />
                                                     )}
                                                 </TableCell>
 
-                                                {/* 6. Login Date */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                {/* 6. Login Date — BoardUI Strict Calendar-Only */}
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <InlineDatePicker
                                                         disabled={isFieldDisabled}
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        allowClear={false}
+                                                        placeholder="Login date"
                                                         value={item.date || (dateSelectionType === 'range' ? endDateStr : dateStr)}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'date', val)}
                                                     />
                                                 </TableCell>
 
                                                 {/* 7. Relationship Manager Name */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <Input
                                                         disabled={isFieldDisabled}
                                                         type="text"
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        className="h-[34px] rounded-2lg border border-border-button-default bg-background-primary-default text-body-2-medium text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary"
                                                         value={item.relationshipManagerName || ''}
                                                         onChange={(e) => handleUpdateItem(originalIndex, 'relationshipManagerName', e.target.value)}
                                                     />
                                                 </TableCell>
 
                                                 {/* 9. Tracking Number */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <Input
                                                         disabled={isFieldDisabled || (item.category !== 'Loan' && item.category !== 'Insurance')}
                                                         type="text"
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        className="h-[34px] rounded-2lg border border-border-button-default bg-background-primary-default text-body-2-medium text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary"
                                                         value={item.trackingNumber || ''}
                                                         onChange={(e) => handleUpdateItem(originalIndex, 'trackingNumber', e.target.value)}
                                                         placeholder={item.category !== 'Loan' && item.category !== 'Insurance' ? 'N/A' : 'Tracking #'}
                                                     />
                                                 </TableCell>
 
-                                                {/* 10. Channel Partner */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <select
-                                                        id={`cell-row-${originalIndex}-channel`}
-                                                        disabled={isFieldDisabled}
-                                                        className={`w-full h-[34px] bg-white dark:bg-slate-900/50 border px-2 text-xs rounded shadow-none text-slate-900 dark:text-slate-200 disabled:opacity-50 transition-all ${
-                                                            invalidCell?.rowIndex === originalIndex && invalidCell?.field === 'channel'
-                                                                ? 'border-red-500 ring-2 ring-red-500/50 bg-red-50/40 dark:bg-red-950/40 animate-pulse'
-                                                                : isFieldMissing(item, 'channel')
-                                                                ? 'border-red-500/70 bg-red-50/20 dark:bg-red-950/20 focus:border-red-500 ring-1 ring-red-400/30'
-                                                                : 'border-slate-200 dark:border-white/10'
-                                                        }`}
-                                                        value={item.channel || ''}
-                                                        onChange={(e) => {
-                                                            handleUpdateItem(originalIndex, 'channel', e.target.value);
-                                                            if (invalidCell?.rowIndex === originalIndex && invalidCell?.field === 'channel') {
-                                                                setInvalidCell(null);
+                                                {/* 10. Channel Partner — BoardUI Select with Bank / NBFC Logos */}
+                                                <TableCell className="py-2 px-2 align-middle">
+                                                    {(() => {
+                                                        const channelOptions: string[] =
+                                                            item.category === 'Insurance'
+                                                                ? INSURANCE_CHANNELS
+                                                                : item.category === 'Forex'
+                                                                    ? ['SIROI']
+                                                                    : (item.category === 'Loan' && (item.product === 'Housing Loan/LAP' || item.product === 'Mortgage' || item.product === 'Home Loan'))
+                                                                        ? HOUSING_LOAN_CHANNELS
+                                                                        : channels.map((c: any) => String(c.name)).filter(Boolean);
+
+                                                        const uniqueChannels: string[] = [];
+                                                        const seenCh = new Set<string>();
+                                                        const currentChannel = (item.channel || '').trim();
+                                                        if (currentChannel && !channelOptions.includes(currentChannel)) {
+                                                            seenCh.add(currentChannel);
+                                                            uniqueChannels.push(currentChannel);
+                                                        }
+                                                        channelOptions.forEach((ch) => {
+                                                            if (!seenCh.has(ch)) {
+                                                                seenCh.add(ch);
+                                                                uniqueChannels.push(ch);
                                                             }
-                                                        }}
-                                                    >
-                                                        <option value="">{isLoan && isFieldMissing(item, 'channel') ? '⚠️ Select Bank / Channel...' : !isLoan ? 'N/A (Optional)' : 'Select Channel...'}</option>
-                                                        {item.category === 'Insurance' ? (
-                                                            <>
-                                                                <option value="Bajaj Allianz">Bajaj Allianz</option>
-                                                                <option value="Aditya Birla">Aditya Birla</option>
-                                                                <option value="LIC">LIC</option>
-                                                                <option value="ICICI Lombard">ICICI Lombard</option>
-                                                                <option value="Niva Bupa">Niva Bupa</option>
-                                                                <option value="Tata AIG">Tata AIG</option>
-                                                                <option value="Manipal Cigna">Manipal Cigna</option>
-                                                                <option value="Star Health">Star Health</option>
-                                                                <option value="Care Health">Care Health</option>
-                                                                <option value="SBI">SBI</option>
-                                                                <option value="Magma">Magma</option>
-                                                                <option value="Galaxy Health">Galaxy Health</option>
-                                                                <option value="SIROI">SIROI</option>
-                                                                <option value="Bank of Baroda">Bank of Baroda</option>
-                                                                <option value="Punjab & Sind Bank">Punjab & Sind Bank</option>
-                                                                <option value="BANK OF INDIA">BANK OF INDIA</option>
-                                                            </>
-                                                        ) : item.category === 'Forex' ? (
-                                                            <option value="SIROI">SIROI</option>
-                                                        ) : (item.category === 'Loan' && (item.product === 'Housing Loan/LAP' || item.product === 'Mortgage' || item.product === 'Home Loan')) ? (
-                                                            <>
-                                                                <option value="Bank of Baroda">Bank of Baroda</option>
-                                                                <option value="Punjab & Sind Bank">Punjab & Sind Bank</option>
-                                                                <option value="BANK OF INDIA">BANK OF INDIA</option>
-                                                            </>
-                                                        ) : (
-                                                            channels.map((c: any) => (
-                                                                <option key={c.id} value={c.name}>{c.name}</option>
-                                                            ))
-                                                        )}
-                                                    </select>
+                                                        });
+
+                                                        const isInvalidChannel =
+                                                            (invalidCell?.rowIndex === originalIndex && invalidCell?.field === 'channel') ||
+                                                            isFieldMissing(item, 'channel');
+
+                                                        return (
+                                                            <div id={`cell-row-${originalIndex}-channel`}>
+                                                                <BuiSelect
+                                                                    aria-label="Channel Partner"
+                                                                    size="sm"
+                                                                    placeholder={isLoan ? 'Select channel...' : 'N/A (Optional)'}
+                                                                    isDisabled={isFieldDisabled}
+                                                                    selectedKey={currentChannel || null}
+                                                                    onSelectionChange={(k) => {
+                                                                        handleUpdateItem(originalIndex, 'channel', String(k));
+                                                                        if (invalidCell?.rowIndex === originalIndex && invalidCell?.field === 'channel') {
+                                                                            setInvalidCell(null);
+                                                                        }
+                                                                    }}
+                                                                    className="w-full"
+                                                                    popoverClassName="max-h-72 min-w-[230px]"
+                                                                    triggerClassName={cx(
+                                                                        TABLE_SELECT_TRIGGER,
+                                                                        isInvalidChannel && 'border-border-error-default ring-1 ring-border-error-default/40'
+                                                                    )}
+                                                                    renderValue={
+                                                                        currentChannel
+                                                                            ? () => (
+                                                                                  <span className="flex min-w-0 items-center gap-2 truncate">
+                                                                                      <BankLogoBadge name={currentChannel} />
+                                                                                      <span className="truncate">{currentChannel}</span>
+                                                                                  </span>
+                                                                              )
+                                                                            : undefined
+                                                                    }
+                                                                >
+                                                                    {uniqueChannels.map((ch) => (
+                                                                        <BuiSelectItem key={ch} id={ch} textValue={ch}>
+                                                                            <BankLogoBadge name={ch} />
+                                                                            <span className="truncate">{ch}</span>
+                                                                        </BuiSelectItem>
+                                                                    ))}
+                                                                </BuiSelect>
+                                                            </div>
+                                                        );
+                                                    })()}
                                                 </TableCell>
 
                                                 {/* 11. Branch Location */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <div className="h-[34px] px-3 py-2 text-xs bg-transparent text-slate-500 dark:text-slate-400 flex items-center truncate">
+                                                <TableCell className="py-2 px-2 align-middle">
+                                                    <div className="flex h-[34px] items-center truncate px-2 text-body-2-medium text-text-secondary">
                                                         {branchDetails?.name || ''}
                                                     </div>
                                                 </TableCell>
 
-                                                {/* 12. Customer DOB */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                {/* 12. Customer DOB — BoardUI Strict Calendar-Only with Year/Month Jump */}
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <InlineDatePicker
                                                         disabled={isFieldDisabled}
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        allowClear
+                                                        placeholder="DOB"
+                                                        yearRange={[1940, new Date().getFullYear()]}
                                                         value={item.customerDOB || ''}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'customerDOB', val)}
                                                     />
@@ -2921,57 +3915,74 @@ export default function DataEntryTerminal() {
                                                     />
                                                 </TableCell>
 
-                                                {/* 17. File Status */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <select
-                                                        disabled={isFieldDisabled}
-                                                        className={`w-full h-[34px] border px-2 text-xs font-semibold rounded shadow-none disabled:opacity-50 outline-none appearance-none ${item.fileStatus ? getFileStatusColor(item.fileStatus) : 'bg-white dark:bg-slate-900/50 border-slate-200 dark:border-white/10 text-slate-900 dark:text-slate-200'} ${isFieldMissing(item, 'fileStatus') ? 'border-red-500/50 focus:border-red-500 bg-red-500/5' : ''}`}
-                                                        value={item.fileStatus || (item.category === 'Forex' ? 'Sold' : '')}
-                                                        onChange={(e) => handleUpdateItem(originalIndex, 'fileStatus', e.target.value)}
-                                                    >
-                                                        <option value="" className="bg-slate-800 text-white">Select...</option>
-                                                        {item.category === 'Forex' ? (
-                                                            <>
-                                                                <option value="Sold" className="bg-slate-800 text-accent-400 font-semibold">Sold</option>
-                                                                <option value="Login" className="bg-slate-800 text-slate-300">Login</option>
-                                                                <option value="Customer Reject" className="bg-slate-800 text-amber-400">Customer Reject</option>
-                                                                <option value="Rejected" className="bg-slate-800 text-red-400">Rejected</option>
-                                                            </>
-                                                        ) : item.category === 'Insurance' ? (
-                                                            <>
-                                                                <option value="Issued" className="bg-slate-800 text-green-400">Issued</option>
-                                                                <option value="POLICY ISSUED" className="bg-slate-800 text-green-400">POLICY ISSUED</option>
-                                                                <option value="Not Issued" className="bg-slate-800 text-yellow-400">Not Issued</option>
-                                                            </>
-                                                        ) : item.category === 'Loan' ? (
-                                                            <>
-                                                                <option value="Login" className="bg-slate-800 text-slate-300">Login</option>
-                                                                <option value="Underwriting" className="bg-slate-800 text-accent-400">Underwriting</option>
-                                                                <option value="Sanctioned" className="bg-slate-800 text-yellow-400">Sanctioned</option>
-                                                                <option value="Disbursed" className="bg-slate-800 text-green-400">Disbursed</option>
-                                                                <option value="Customer Reject" className="bg-slate-800 text-amber-400">Customer Reject</option>
-                                                                <option value="Rejected" className="bg-slate-800 text-red-400">Rejected</option>
-                                                            </>
-                                                        ) : (
-                                                            <>
-                                                                <option value="Login" className="bg-slate-800 text-slate-300">Login</option>
-                                                                <option value="Processing" className="bg-slate-800 text-accent-400">Processing</option>
-                                                                <option value="Sanctioned" className="bg-slate-800 text-yellow-400">Sanctioned</option>
-                                                                <option value="Disbursed" className="bg-slate-800 text-green-400">Disbursed</option>
-                                                                <option value="Customer Reject" className="bg-slate-800 text-amber-400">Customer Reject</option>
-                                                                <option value="Rejected" className="bg-slate-800 text-red-400">Rejected</option>
-                                                            </>
-                                                        )}
-                                                    </select>
+                                                {/* 17. File Status — BoardUI Status Chip Select */}
+                                                <TableCell className="py-2 px-2 align-middle">
+                                                    {(() => {
+                                                        const currentStatus = item.fileStatus || (item.category === 'Forex' ? 'Sold' : '');
+                                                        const statusOptions: string[] =
+                                                            item.category === 'Forex'
+                                                                ? ['Sold', 'Login', 'Customer Reject', 'Rejected']
+                                                                : item.category === 'Insurance'
+                                                                    ? ['Issued', 'POLICY ISSUED', 'Not Issued']
+                                                                    : item.category === 'Loan'
+                                                                        ? ['Login', 'Underwriting', 'Sanctioned', 'Disbursed', 'Customer Reject', 'Rejected']
+                                                                        : ['Login', 'Processing', 'Sanctioned', 'Disbursed', 'Customer Reject', 'Rejected'];
+
+                                                        const allStatusOpts =
+                                                            currentStatus && !statusOptions.includes(currentStatus)
+                                                                ? [currentStatus, ...statusOptions]
+                                                                : statusOptions;
+
+                                                        return (
+                                                            <BuiSelect
+                                                                aria-label="File Status"
+                                                                size="sm"
+                                                                placeholder="Select status..."
+                                                                isDisabled={isFieldDisabled}
+                                                                selectedKey={currentStatus || null}
+                                                                onSelectionChange={(k) => handleUpdateItem(originalIndex, 'fileStatus', String(k))}
+                                                                className="w-full"
+                                                                triggerClassName={cx(
+                                                                    'h-[34px] w-full bg-background-primary-default disabled:bg-transparent disabled:border-transparent disabled:shadow-none',
+                                                                    isFieldMissing(item, 'fileStatus') && 'border-border-error-default focus-visible:ring-border-error-default'
+                                                                )}
+                                                                renderValue={
+                                                                    currentStatus
+                                                                        ? () => (
+                                                                              <Chip
+                                                                                  variant="bold"
+                                                                                  color={getStatusChipColor(currentStatus)}
+                                                                                  className="py-0.5 text-caption-1-semibold"
+                                                                              >
+                                                                                  {currentStatus}
+                                                                              </Chip>
+                                                                          )
+                                                                        : undefined
+                                                                }
+                                                            >
+                                                                {allStatusOpts.map((st) => (
+                                                                    <BuiSelectItem key={st} id={st} textValue={st}>
+                                                                        <Chip
+                                                                            variant="bold"
+                                                                            color={getStatusChipColor(st)}
+                                                                            className="py-0.5 text-caption-1-semibold"
+                                                                        >
+                                                                            {st}
+                                                                        </Chip>
+                                                                    </BuiSelectItem>
+                                                                ))}
+                                                            </BuiSelect>
+                                                        );
+                                                    })()}
                                                 </TableCell>
 
                                                 {/* 18. Sanctioned Amount */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <NumericFormat
                                                         customInput={Input}
                                                         disabled={isFieldDisabled || isForex}
                                                         placeholder={isForex ? "N/A" : "₹"}
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        className="h-[34px] rounded-2lg border border-border-button-default bg-background-primary-default text-body-2-medium tabular-nums text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary"
                                                         value={isForex ? '' : (item.sanctionedAmount === 0 ? '' : item.sanctionedAmount)}
                                                         onValueChange={(values) => handleUpdateItem(originalIndex, 'sanctionedAmount', values.floatValue || 0)}
                                                         thousandSeparator=","
@@ -2980,12 +3991,12 @@ export default function DataEntryTerminal() {
                                                 </TableCell>
 
                                                 {/* 19. Disbursed Amount */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <NumericFormat
                                                         customInput={Input}
                                                         disabled={isFieldDisabled || isForex}
                                                         placeholder={isForex ? "Auto (Login Amt)" : "₹"}
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        className="h-[34px] rounded-2lg border border-border-button-default bg-background-primary-default text-body-2-medium tabular-nums text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary"
                                                         value={isForex ? (item.amount || '') : (item.disbursedAmount === 0 ? '' : item.disbursedAmount)}
                                                         onValueChange={(values) => handleUpdateItem(originalIndex, 'disbursedAmount', values.floatValue || 0)}
                                                         thousandSeparator=","
@@ -2993,66 +4004,112 @@ export default function DataEntryTerminal() {
                                                     />
                                                 </TableCell>
 
-                                                {/* 20. Disbursed Date */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                {/* 20. Disbursed Date — BoardUI Strict Calendar-Only */}
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <InlineDatePicker
                                                         disabled={isFieldDisabled || isForex}
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                        allowClear
+                                                        placeholder="Disbursed dt"
                                                         value={isForex ? (item.date || (dateSelectionType === 'range' ? endDateStr : dateStr)) : (item.disbursedDate || '')}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'disbursedDate', val)}
                                                     />
                                                 </TableCell>
 
-                                                {/* 21. EMI Date */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                {/* 21. EMI Date — BoardUI Strict Calendar-Only */}
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     <InlineDatePicker
                                                         disabled={isFieldDisabled || isForex}
-                                                        className={`h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:text-slate-100 disabled:opacity-50 ${!isForex && isFieldMissing(item, 'emiDate') ? 'border-red-500/50 focus:border-red-500 border ring-1 ring-red-500/50' : 'dark:border-white/10'}`}
+                                                        allowClear
+                                                        placeholder="EMI date"
+                                                        className={cx(
+                                                            !isForex && isFieldMissing(item, 'emiDate') && 'border-border-error-default ring-1 ring-border-error-default/50'
+                                                        )}
                                                         value={isForex ? '' : (item.emiDate || '')}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'emiDate', val)}
                                                     />
                                                 </TableCell>
 
-                                                {/* 22. Repayment Bank */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <Input
-                                                        disabled={isFieldDisabled || isForex}
-                                                        type="text"
-                                                        list="repayment-banks"
-                                                        className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
-                                                        value={isForex ? '' : (item.repaymentBank || '')}
-                                                        onChange={(e) => handleUpdateItem(originalIndex, 'repaymentBank', e.target.value)}
-                                                        placeholder={isForex ? "N/A" : "Enter or select..."}
-                                                    />
+                                                {/* 22. Repayment Bank — BoardUI Select with Bank Logos (Mandatory for Disbursed Loans) */}
+                                                <TableCell id={`cell-row-${originalIndex}-repaymentBank`} className="py-2 px-2 align-middle">
+                                                    {(() => {
+                                                        const currentBank = isForex ? '' : (item.repaymentBank || '').trim();
+                                                        const allBanks = currentBank && !REPAYMENT_BANKS.includes(currentBank)
+                                                            ? [currentBank, ...REPAYMENT_BANKS]
+                                                            : REPAYMENT_BANKS;
+                                                        return (
+                                                            <BuiSelect
+                                                                aria-label="Repayment Bank"
+                                                                size="sm"
+                                                                placeholder={isForex ? 'N/A' : 'Select bank...'}
+                                                                isDisabled={isFieldDisabled || isForex}
+                                                                selectedKey={currentBank || null}
+                                                                onSelectionChange={(k) => handleUpdateItem(originalIndex, 'repaymentBank', String(k))}
+                                                                className="w-full"
+                                                                popoverClassName="min-w-[260px]"
+                                                                triggerClassName={cx(
+                                                                    TABLE_SELECT_TRIGGER,
+                                                                    !isForex && isFieldMissing(item, 'repaymentBank') && 'border-border-error-default ring-1 ring-border-error-default/50 focus-visible:ring-border-error-default'
+                                                                )}
+                                                                renderValue={
+                                                                    currentBank
+                                                                        ? () => (
+                                                                              <span className="inline-flex items-center gap-2 min-w-0">
+                                                                                  <BankLogoBadge name={currentBank} />
+                                                                                  <span className="truncate">{currentBank}</span>
+                                                                              </span>
+                                                                          )
+                                                                        : undefined
+                                                                }
+                                                            >
+                                                                {allBanks.map((bank) => (
+                                                                    <BuiSelectItem key={bank} id={bank} textValue={bank}>
+                                                                        <span className="inline-flex items-center gap-2">
+                                                                            <BankLogoBadge name={bank} />
+                                                                            <span>{bank}</span>
+                                                                        </span>
+                                                                    </BuiSelectItem>
+                                                                ))}
+                                                            </BuiSelect>
+                                                        );
+                                                    })()}
                                                 </TableCell>
 
-                                                {/* 23. Manager Name */}
-                                                <TableCell className="py-2 px-2 align-top">
+                                                {/* 23. Manager Name — BoardUI Select (Deduplicated Ramesh Singh across Nagaland & Mizoram + Guwahati) */}
+                                                <TableCell className="py-2 px-2 align-middle">
                                                     {(() => {
                                                         const managers = getLocationEmployees(item.branchLocation);
+                                                        const normalizedMgr = normalizeEmployeeName(item.managerName);
+                                                        const hasCurrent = normalizedMgr && managers.includes(normalizedMgr);
                                                         return managers.length > 0 ? (
-                                                            <select
-                                                                disabled={isFieldDisabled}
-                                                                value={item.managerName || ''}
-                                                                onChange={(e) => handleUpdateItem(originalIndex, 'managerName', e.target.value)}
-                                                                className={`h-[34px] w-full text-xs rounded-md px-2 bg-white dark:bg-slate-900/50 text-slate-900 dark:text-slate-100 disabled:opacity-50 border outline-none focus:ring-1 focus:ring-indigo-500 ${isFieldMissing(item, 'managerName')
-                                                                        ? 'border-red-500/50'
-                                                                        : 'border-slate-200 dark:border-white/10'
-                                                                    }`}
-                                                            >
-                                                                <option value="">— Select Manager —</option>
-                                                                {item.managerName && !managers.includes(item.managerName) && (
-                                                                    <option value={item.managerName}>{item.managerName}</option>
+                                                            <BuiSelect
+                                                                aria-label="Manager"
+                                                                size="sm"
+                                                                placeholder="Select manager..."
+                                                                isDisabled={isFieldDisabled}
+                                                                selectedKey={normalizedMgr || null}
+                                                                onSelectionChange={(k) => handleUpdateItem(originalIndex, 'managerName', String(k))}
+                                                                className="w-full"
+                                                                triggerClassName={cx(
+                                                                    TABLE_SELECT_TRIGGER,
+                                                                    isFieldMissing(item, 'managerName') && 'border-border-error-default focus-visible:ring-border-error-default'
                                                                 )}
-                                                                {managers.map(name => (
-                                                                    <option key={name} value={name}>{name}</option>
+                                                            >
+                                                                {normalizedMgr && !hasCurrent && (
+                                                                    <BuiSelectItem id={normalizedMgr} textValue={normalizedMgr}>
+                                                                        {normalizedMgr}
+                                                                    </BuiSelectItem>
+                                                                )}
+                                                                {managers.map((name) => (
+                                                                    <BuiSelectItem key={name} id={name} textValue={name}>
+                                                                        {name}
+                                                                    </BuiSelectItem>
                                                                 ))}
-                                                            </select>
+                                                            </BuiSelect>
                                                         ) : (
                                                             <Input
                                                                 disabled={isFieldDisabled}
                                                                 type="text"
-                                                                className="h-[34px] text-xs bg-white dark:bg-slate-900/50 dark:border-white/10 dark:text-slate-100 disabled:opacity-50"
+                                                                className="h-[34px] rounded-2lg border border-border-button-default bg-background-primary-default text-body-2-medium text-text-primary disabled:bg-input-disabled-background disabled:text-text-secondary"
                                                                 value={item.managerName || ''}
                                                                 onChange={(e) => handleUpdateItem(originalIndex, 'managerName', e.target.value)}
                                                             />
@@ -3060,32 +4117,45 @@ export default function DataEntryTerminal() {
                                                     })()}
                                                 </TableCell>
 
-                                                {/* 24. Consultant Name */}
-                                                <TableCell className="py-2 px-2 align-top">
-                                                    <select
-                                                        disabled={isFieldDisabled || !isLoan}
-                                                        className={`w-full h-[34px] border px-2 text-xs font-semibold rounded shadow-none disabled:opacity-50 outline-none appearance-none bg-white dark:bg-slate-900/50 text-slate-900 dark:text-slate-200 ${isLoan && isUnlockedForMissingConsultant && item.fileStatus === 'Disbursed' ? 'border-amber-400/70 focus:border-amber-500 ring-1 ring-amber-400/30' : 'border-slate-200 dark:border-white/10'}`}
-                                                        value={isLoan ? (item.consultantName || '') : ''}
-                                                        onChange={(e) => {
-                                                            handleUpdateItem(originalIndex, 'consultantName', e.target.value);
-                                                            const consultant = consultants.find(c => c.name === e.target.value);
-                                                            if (consultant) {
-                                                                handleUpdateItem(originalIndex, 'consultantEmail', consultant.email);
-                                                            } else {
-                                                                handleUpdateItem(originalIndex, 'consultantEmail', '');
-                                                            }
-                                                        }}
-                                                    >
-                                                        <option value="" className="bg-slate-800 text-slate-400">{isLoan ? 'Select...' : 'N/A'}</option>
-                                                        {isLoan && item.consultantName && !consultants.some(c => c.name === item.consultantName) && (
-                                                            <option value={item.consultantName} className="bg-slate-800 text-white">{item.consultantName}</option>
-                                                        )}
-                                                        {isLoan && branchConsultants.map(c => (
-                                                            <option key={c.id} value={c.name} className="bg-slate-800 text-white">
-                                                                {c.name}{isSharju && c.hidden_from_statehead ? ' (Hidden)' : ''}
-                                                            </option>
-                                                        ))}
-                                                    </select>
+                                                {/* 24. Consultant Name — BoardUI Select */}
+                                                <TableCell className="py-2 px-2 align-middle">
+                                                    {(() => {
+                                                        const currentCons = isLoan ? (item.consultantName || '') : '';
+                                                        const hasCurrentCons =
+                                                            currentCons && branchConsultants.some((c) => c.name === currentCons);
+                                                        return (
+                                                            <BuiSelect
+                                                                aria-label="Consultant"
+                                                                size="sm"
+                                                                placeholder={isLoan ? 'Select consultant...' : 'N/A'}
+                                                                isDisabled={isFieldDisabled || !isLoan}
+                                                                selectedKey={currentCons || null}
+                                                                onSelectionChange={(k) => {
+                                                                    const val = String(k);
+                                                                    handleUpdateItem(originalIndex, 'consultantName', val);
+                                                                    const consultant = consultants.find((c) => c.name === val);
+                                                                    handleUpdateItem(originalIndex, 'consultantEmail', consultant ? consultant.email : '');
+                                                                }}
+                                                                className="w-full"
+                                                                popoverClassName="max-h-72 min-w-[210px]"
+                                                                triggerClassName={cx(
+                                                                    TABLE_SELECT_TRIGGER,
+                                                                    isLoan && isUnlockedForMissingConsultant && item.fileStatus === 'Disbursed' && 'border-status-yellow-text ring-1 ring-status-yellow-text/30'
+                                                                )}
+                                                            >
+                                                                {currentCons && !hasCurrentCons && (
+                                                                    <BuiSelectItem id={currentCons} textValue={currentCons}>
+                                                                        {currentCons}
+                                                                    </BuiSelectItem>
+                                                                )}
+                                                                {isLoan && branchConsultants.map((c) => (
+                                                                    <BuiSelectItem key={c.id} id={c.name} textValue={c.name}>
+                                                                        {c.name}{isSharju && c.hidden_from_statehead ? ' (Hidden)' : ''}
+                                                                    </BuiSelectItem>
+                                                                ))}
+                                                            </BuiSelect>
+                                                        );
+                                                    })()}
                                                 </TableCell>
 
                                                 {/* 25. Consultant Email ID */}
@@ -3113,34 +4183,50 @@ export default function DataEntryTerminal() {
                                                 </TableCell>
 
                                                 {/* Actions & Quick Shortcuts */}
-                                                <TableCell className="py-2 px-3 align-middle text-right">
+                                                <TableCell className="py-2 px-3 align-middle text-end">
                                                     {isRowFrozen ? (
                                                         isForex ? (
-                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-accent-50 dark:bg-accent-950/40 text-accent-700 dark:text-accent-400 border border-accent-200 dark:border-accent-800 text-[11px] font-bold select-none shadow-xs">
-                                                                <Lock className="w-3 h-3 text-accent-600 dark:text-accent-400" /> Sold
-                                                            </span>
+                                                            <Chip variant="caption" color="cyan" className="gap-1 py-1 select-none">
+                                                                <RiLockLine className="size-3 shrink-0" aria-hidden />
+                                                                <span>Sold</span>
+                                                            </Chip>
                                                         ) : (
-                                                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 text-[11px] font-bold select-none shadow-xs">
-                                                                <Lock className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Disbursed
-                                                            </span>
+                                                            <Chip variant="caption" color="lime" className="gap-1 py-1 select-none">
+                                                                <RiLockLine className="size-3 shrink-0" aria-hidden />
+                                                                <span>Disbursed</span>
+                                                            </Chip>
                                                         )
                                                     ) : (
                                                         <div className="flex items-center justify-end gap-1.5">
                                                             {isLoan && item.fileStatus === 'Disbursed' && !hasEmiDate && (
-                                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700/50 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap shadow-xs" title="EMI Date is pending. Select EMI Date to complete disbursement.">
-                                                                    <Clock className="w-3 h-3 text-amber-600 dark:text-amber-400" /> EMI Pending
-                                                                </span>
+                                                                <Chip
+                                                                    variant="caption"
+                                                                    color="yellow"
+                                                                    className="gap-1 py-1"
+                                                                    title="EMI Date is pending. Select EMI Date to complete disbursement."
+                                                                >
+                                                                    <RiTimeLine className="size-3 shrink-0" aria-hidden />
+                                                                    <span>EMI Pending</span>
+                                                                </Chip>
                                                             )}
 
                                                             {isFullyCompletedDisbursement && isUnlockedForMissingConsultant && (
-                                                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 border border-amber-300 dark:border-amber-700/50 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap shadow-xs" title="Unlocked to enter Consultant details. Auto-locks after 120 hours starting Nov 5, 2026 06:00 AM.">
-                                                                    <Clock className="w-3 h-3 text-amber-600 dark:text-amber-400" /> Connector Pending ({consultantUnlockCountdown})
-                                                                </span>
+                                                                <Chip
+                                                                    variant="caption"
+                                                                    color="yellow"
+                                                                    className="gap-1 py-1"
+                                                                    title="Unlocked to enter Consultant details. Auto-locks after 120 hours starting Nov 5, 2026 06:00 AM."
+                                                                >
+                                                                    <RiTimeLine className="size-3 shrink-0" aria-hidden />
+                                                                    <span>Connector ({consultantUnlockCountdown})</span>
+                                                                </Chip>
                                                             )}
 
                                                             {canModify && isForex && item.fileStatus !== 'Sold' && item.fileStatus !== 'Disbursed' && !isFullyCompletedDisbursement && (
-                                                                <button
+                                                                <BuiButton
                                                                     type="button"
+                                                                    variant="secondary"
+                                                                    size="xs"
                                                                     title="Quick Sold: Mark as Sold and record"
                                                                     onClick={() => {
                                                                         handleUpdateItem(originalIndex, 'fileStatus', 'Sold');
@@ -3148,15 +4234,17 @@ export default function DataEntryTerminal() {
                                                                         handleUpdateItem(originalIndex, 'disbursedDate', item.date || (dateSelectionType === 'range' ? endDateStr : dateStr));
                                                                         handleUpdateItem(originalIndex, '_isSessionEditing', true);
                                                                     }}
-                                                                    className="px-2 py-1 bg-accent-50 hover:bg-accent-100 dark:bg-accent-950/50 dark:hover:bg-accent-900/60 text-accent-700 dark:text-accent-400 border border-accent-300 dark:border-accent-700/50 rounded text-[10px] font-bold uppercase tracking-wider transition-all flex items-center gap-1 shadow-xs hover:scale-[1.02]"
+                                                                    className="h-6 rounded-md px-2"
                                                                 >
-                                                                    <Check className="w-2.5 h-2.5" /> Sold
-                                                                </button>
+                                                                    Sold
+                                                                </BuiButton>
                                                             )}
 
                                                             {canModify && !isForex && item.category !== 'Insurance' && item.fileStatus !== 'Disbursed' && !isFullyCompletedDisbursement && (
-                                                                <button
+                                                                <BuiButton
                                                                     type="button"
+                                                                    variant="secondary"
+                                                                    size="xs"
                                                                     title="Quick Disburse: Mark as Disbursed and fill date"
                                                                     onClick={() => {
                                                                         handleUpdateItem(originalIndex, 'fileStatus', 'Disbursed');
@@ -3168,34 +4256,38 @@ export default function DataEntryTerminal() {
                                                                         }
                                                                         handleUpdateItem(originalIndex, '_isSessionEditing', true);
                                                                     }}
-                                                                    className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-700/50 rounded text-[10px] font-bold uppercase tracking-wider transition-all flex items-center gap-1 shadow-xs hover:scale-[1.02]"
+                                                                    className="h-6 rounded-md px-2"
                                                                 >
-                                                                    <Check className="w-2.5 h-2.5" /> Disburse
-                                                                </button>
+                                                                    Disburse
+                                                                </BuiButton>
                                                             )}
 
                                                             {canModify && item.category !== 'Insurance' && item.fileStatus !== 'Customer Reject' && item.fileStatus !== 'Disbursed' && item.fileStatus !== 'Sold' && !isFullyCompletedDisbursement && (
-                                                                <button
+                                                                <BuiButton
                                                                     type="button"
+                                                                    variant="ghost"
+                                                                    size="xs"
                                                                     title="Mark as Customer Reject"
                                                                     onClick={() => {
                                                                         handleUpdateItem(originalIndex, 'fileStatus', 'Customer Reject');
                                                                     }}
-                                                                    className="px-2 py-1 bg-orange-50 hover:bg-orange-100 dark:bg-orange-950/50 dark:hover:bg-orange-900/60 text-orange-700 dark:text-orange-400 border border-orange-300 dark:border-orange-700/50 rounded text-[10px] font-bold uppercase tracking-wider transition-all shadow-xs hover:scale-[1.02]"
+                                                                    className="h-6 rounded-md px-2"
                                                                 >
                                                                     Reject
-                                                                </button>
+                                                                </BuiButton>
                                                             )}
 
                                                             {canModify && (
-                                                                <button
+                                                                <BuiButton
                                                                     type="button"
+                                                                    variant="ghost"
+                                                                    size="xs"
+                                                                    iconOnly
+                                                                    leadingIcon={RiCloseLine}
                                                                     onClick={() => handleRemoveItem(originalIndex)}
+                                                                    aria-label="Delete entry"
                                                                     title="Delete entry"
-                                                                    className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-md transition-colors"
-                                                                >
-                                                                    <X size={15} />
-                                                                </button>
+                                                                />
                                                             )}
                                                         </div>
                                                     )}
@@ -3207,252 +4299,113 @@ export default function DataEntryTerminal() {
                             </TableBody>
                         </Table>
                     )}
-                    {/* Hoisted Repayment Banks Datalist (rendered once for performance) */}
-                    <datalist id="repayment-banks">
-                        <option value="State Bank of India (SBI)" />
-                        <option value="Punjab National Bank (PNB)" />
-                        <option value="Bank of Baroda (BOB)" />
-                        <option value="Canara Bank" />
-                        <option value="Union Bank of India" />
-                        <option value="Bank of India (BOI)" />
-                        <option value="Indian Bank" />
-                        <option value="Central Bank of India" />
-                        <option value="Indian Overseas Bank" />
-                        <option value="UCO Bank" />
-                        <option value="Bank of Maharashtra" />
-                        <option value="Punjab & Sind Bank" />
-                        <option value="HDFC Bank" />
-                        <option value="ICICI Bank" />
-                        <option value="Axis Bank" />
-                    </datalist>
                 </div>
 
+                {/* BoardUI Pagination & Totals Footer */}
                 {items.length > 0 && (
-                    <div className="border-t border-slate-200 dark:border-white/10 bg-slate-50/90 dark:bg-slate-900/90 px-4 py-2.5 shrink-0 flex flex-wrap items-center justify-between gap-3 text-xs">
-                        <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400 font-medium text-[11px]">
-                            <span>
+                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-separator-border bg-background-primary-default px-4 py-2.5">
+                        {/* Left: Showing range + BoardUI Rows-per-page Select */}
+                        <div className="flex flex-wrap items-center gap-3">
+                            <span className="text-caption-1-medium tabular-nums text-text-secondary">
                                 Showing{' '}
-                                <strong className="text-slate-800 dark:text-slate-200 font-bold">
-                                    {filteredItemsWithIndex.length === 0 ? 0 : (safeCurrentPage - 1) * (pageSize === -1 ? filteredItemsWithIndex.length : pageSize) + 1}
+                                <span className="text-caption-1-semibold text-text-primary">
+                                    {filteredItemsWithIndex.length === 0
+                                        ? 0
+                                        : (safeCurrentPage - 1) * (pageSize === -1 ? filteredItemsWithIndex.length : pageSize) + 1}
                                     –
-                                    {pageSize === -1 ? filteredItemsWithIndex.length : Math.min(safeCurrentPage * pageSize, filteredItemsWithIndex.length)}
-                                </strong>{' '}
+                                    {pageSize === -1
+                                        ? filteredItemsWithIndex.length
+                                        : Math.min(safeCurrentPage * pageSize, filteredItemsWithIndex.length)}
+                                </span>{' '}
                                 of{' '}
-                                <strong className="text-slate-800 dark:text-slate-200 font-bold">{filteredItemsWithIndex.length}</strong> records
-                                {filteredItemsWithIndex.length !== items.length && (
-                                    <span className="text-slate-400 dark:text-slate-500 font-normal"> (filtered from {items.length} total)</span>
-                                )}
+                                <span className="text-caption-1-semibold text-text-primary">
+                                    {filteredItemsWithIndex.length}
+                                </span>
                             </span>
 
-                            <div className="flex items-center gap-1.5 ml-2 pl-3 border-l border-slate-200 dark:border-slate-800">
-                                <span className="text-[10px] uppercase font-bold text-slate-400">Rows:</span>
-                                <select
-                                    value={pageSize}
-                                    onChange={(e) => {
-                                        setPageSize(Number(e.target.value));
+                            <div aria-hidden className="h-4 w-px bg-separator-border" />
+
+                            <div className="flex items-center gap-2">
+                                <span className="text-caption-1-medium text-text-tertiary">Rows</span>
+                                <BuiSelect
+                                    aria-label="Rows per page"
+                                    size="sm"
+                                    selectedKey={String(pageSize)}
+                                    onSelectionChange={(k) => {
+                                        setPageSize(Number(k));
                                         setCurrentPage(1);
                                     }}
-                                    className="h-6 text-[11px] font-semibold px-1.5 py-0 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 outline-none cursor-pointer"
+                                    className="w-[82px]"
+                                    triggerClassName="h-7 bg-background-primary-default"
                                 >
-                                    <option value={50}>50</option>
-                                    <option value={100}>100</option>
-                                    <option value={200}>200</option>
-                                    <option value={-1}>All ({filteredItemsWithIndex.length})</option>
-                                </select>
+                                    <BuiSelectItem id="10" textValue="10">10</BuiSelectItem>
+                                    <BuiSelectItem id="25" textValue="25">25</BuiSelectItem>
+                                    <BuiSelectItem id="50" textValue="50">50</BuiSelectItem>
+                                    <BuiSelectItem id="100" textValue="100">100</BuiSelectItem>
+                                    <BuiSelectItem id="200" textValue="200">200</BuiSelectItem>
+                                    <BuiSelectItem id="-1" textValue={`All (${filteredItemsWithIndex.length})`}>
+                                        All ({filteredItemsWithIndex.length})
+                                    </BuiSelectItem>
+                                </BuiSelect>
                             </div>
                         </div>
 
-                        {/* Pagination Page Controls */}
-                        {totalPages > 1 && (
-                            <div className="flex items-center gap-1">
-                                <button
-                                    type="button"
-                                    disabled={safeCurrentPage <= 1}
-                                    onClick={() => setCurrentPage(1)}
-                                    className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                                    title="First Page"
-                                >
-                                    <ChevronsLeft className="w-4 h-4" />
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={safeCurrentPage <= 1}
-                                    onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                                    className="px-2 py-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 text-[11px] font-semibold transition-colors"
-                                    title="Previous Page"
-                                >
-                                    <ChevronLeft className="w-3.5 h-3.5" />
-                                    <span>Prev</span>
-                                </button>
+                        {/* Center: Official BoardUI Pagination */}
+                        <div className="flex items-center justify-center">
+                            {totalPages > 1 ? (
+                                <BuiPagination
+                                    page={safeCurrentPage}
+                                    totalPages={totalPages}
+                                    onChange={setCurrentPage}
+                                    className="w-auto gap-3"
+                                />
+                            ) : (
+                                <nav aria-label="Pagination" className="flex items-center gap-2">
+                                    <BuiButton
+                                        variant="secondary"
+                                        size="small"
+                                        leadingIcon={RiArrowLeftLine}
+                                        disabled
+                                    >
+                                        Previous
+                                    </BuiButton>
+                                    <span
+                                        aria-current="page"
+                                        className="flex size-8 items-center justify-center rounded-lg border border-border-button-default bg-background-primary-default text-body-medium tabular-nums text-text-primary shadow-xs"
+                                    >
+                                        1
+                                    </span>
+                                    <BuiButton
+                                        variant="secondary"
+                                        size="small"
+                                        trailingIcon={RiArrowRightLine}
+                                        disabled
+                                    >
+                                        Next
+                                    </BuiButton>
+                                </nav>
+                            )}
+                        </div>
 
-                                <div className="px-2.5 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-200">
-                                    {safeCurrentPage} / {totalPages}
-                                </div>
-
-                                <button
-                                    type="button"
-                                    disabled={safeCurrentPage >= totalPages}
-                                    onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                                    className="px-2 py-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 text-[11px] font-semibold transition-colors"
-                                    title="Next Page"
-                                >
-                                    <span>Next</span>
-                                    <ChevronRight className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={safeCurrentPage >= totalPages}
-                                    onClick={() => setCurrentPage(totalPages)}
-                                    className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 disabled:opacity-30 disabled:pointer-events-none transition-colors"
-                                    title="Last Page"
-                                >
-                                    <ChevronsRight className="w-4 h-4" />
-                                </button>
-                            </div>
-                        )}
-
-                        {/* KPI Totals */}
-                        <div className="flex gap-6 items-center">
+                        {/* Right: Filtered Login & Disbursed Totals */}
+                        <div className="flex flex-wrap items-center gap-4">
                             <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">Total Login:</span>
-                                <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
-                                    ₹ {filteredItemsWithIndex.reduce((s, { item }) => s + (Number(item.amount) || 0), 0).toLocaleString('en-IN')}
+                                <span className="text-caption-1-medium text-text-tertiary">Login</span>
+                                <span className="text-body-2-semibold tabular-nums text-text-primary">
+                                    ₹{filteredItemsWithIndex.reduce((s, { item }) => s + (Number(item.amount) || 0), 0).toLocaleString('en-IN')}
                                 </span>
                             </div>
                             <div className="flex items-center gap-1.5">
-                                <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase tracking-wider">Total Disbursed:</span>
-                                <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                    ₹ {filteredItemsWithIndex.reduce((s, { item }) => s + (Number(item.disbursedAmount) || 0), 0).toLocaleString('en-IN')}
+                                <span className="text-caption-1-medium text-text-tertiary">Disbursed</span>
+                                <span className="text-body-2-semibold tabular-nums text-status-lime-text">
+                                    ₹{filteredItemsWithIndex.reduce((s, { item }) => s + (Number(item.disbursedAmount) || 0), 0).toLocaleString('en-IN')}
                                 </span>
                             </div>
                         </div>
                     </div>
                 )}
+            </section>
             </div>
-
-            {/* Sticky Bottom Control Dock */}
-            <div className="fixed bottom-0 left-0 right-0 p-3 md:p-4 z-30 pointer-events-none">
-                <div className="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-3 pointer-events-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl p-3 md:px-5 md:py-3 rounded-2xl border border-slate-200/80 dark:border-white/10 shadow-[0_12px_40px_rgba(0,0,0,0.12)]">
-
-                    {/* Left Side: Context & Total Summary */}
-                    <div className="flex items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
-                        <div className="flex items-center gap-2">
-                            <div className="px-3.5 py-1.5 rounded-xl bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/70 dark:border-slate-700/70 flex items-center gap-2">
-                                <span className="text-caption-2-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                    Total Login:
-                                </span>
-                                <span className="font-mono text-body-bold text-accent-600 dark:text-accent-400">
-                                    ₹ {items.reduce((s, i) => s + (Number(i.amount) || 0), 0).toLocaleString('en-IN')}
-                                </span>
-                            </div>
-
-                            <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500 hidden md:inline-block">
-                                ({items.length} {items.length === 1 ? 'row' : 'rows'})
-                            </span>
-                        </div>
-
-                        {/* Messages (Error / Success) */}
-                        {error && (
-                            <div
-                                onClick={() => {
-                                    const match = error.match(/Row (\d+)/);
-                                    if (match) {
-                                        const rowNum = parseInt(match[1], 10);
-                                        if (rowNum >= 1 && rowNum <= items.length) {
-                                            const rowIdx = rowNum - 1;
-                                            let f = 'channel';
-                                            if (error.includes('Customer Name')) f = 'customerName';
-                                            else if (error.includes('Category')) f = 'category';
-                                            else if (error.includes('Product')) f = 'product';
-                                            else if (error.includes('Staff Name')) f = 'staffName';
-                                            else if (error.includes('Bank Name') || error.includes('Channel')) f = 'channel';
-                                            else if (error.includes('File Status')) f = 'fileStatus';
-                                            else if (error.includes('EMI Date')) f = 'emiDate';
-                                            scrollToRowAndField(rowIdx, f);
-                                        }
-                                    }
-                                }}
-                                className="text-xs text-rose-600 dark:text-rose-400 font-semibold bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/40 px-3 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs cursor-pointer hover:bg-rose-100/80 dark:hover:bg-rose-900/40 transition-colors"
-                                title="Click to jump directly to this row and field"
-                            >
-                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                                <span className="max-w-xs md:max-w-lg truncate">{error}</span>
-                                {error.includes('Row ') && (
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300 bg-rose-100 dark:bg-rose-900/60 px-1.5 py-0.5 rounded border border-rose-300 dark:border-rose-700 shrink-0 ml-1">
-                                        Jump to Row ↗
-                                    </span>
-                                )}
-                            </div>
-                        )}
-                        {success && (
-                            <div className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/40 px-3 py-1.5 rounded-lg flex items-center gap-1.5 shadow-xs">
-                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                <span className="truncate max-w-[180px] md:max-w-xs">{success}</span>
-                            </div>
-                        )}
-                    </div>
-
-                    {/* Right Side: Cohesive Button Cluster */}
-                    <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
-                        {hasExistingEntry && ((allowDeletion || isExecutive)) && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    setSelectedDeleteIndices(new Set(items.map((_, i) => i)));
-                                    setShowDeleteModal(true);
-                                }}
-                                disabled={isDeleting}
-                                className="h-[38px] px-4 rounded-xl text-caption-1-semibold uppercase tracking-wider text-white bg-button-danger shadow-xs transition-all active:scale-[0.98] disabled:opacity-50 flex items-center gap-1.5"
-                            >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Delete</span>
-                            </button>
-                        )}
-
-                        {hasExistingEntry && entryMode === 'monthly' && (user?.role === 'admin' || isBackdoor) && (
-                            <button
-                                type="button"
-                                onClick={() => setIsTransferModalOpen(true)}
-                                className="h-[38px] px-4 rounded-xl text-caption-1-semibold uppercase tracking-wider text-amber-950 dark:text-amber-200 bg-button-amber border border-amber-300 dark:border-amber-700/60 shadow-xs transition-all active:scale-[0.98] flex items-center gap-1.5"
-                            >
-                                Transfer to Daily
-                            </button>
-                        )}
-
-                        {canModify && (
-                            <button
-                                type="button"
-                                onClick={() => {
-                                    if (items.length === 0) {
-                                        setShowContextModal(true);
-                                    } else {
-                                        handleAddItem();
-                                    }
-                                }}
-                                className="h-[38px] px-4 md:px-5 rounded-xl text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100 bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700/90 border border-slate-200 dark:border-slate-700 shadow-xs transition-all active:scale-[0.98] flex items-center gap-1.5"
-                            >
-                                <Plus className="w-4 h-4 text-accent-500 dark:text-accent-400" />
-                                <span className="text-caption-1-semibold uppercase tracking-wider">Manual Row</span>
-                            </button>
-                        )}
-
-                        {canModify && (
-                            <button
-                                type="button"
-                                disabled={isSaving || items.length === 0}
-                                onClick={handleSubmit}
-                                className="h-[38px] px-6 md:px-7 rounded-xl text-caption-1-semibold uppercase tracking-wider text-white bg-button-primary hover:opacity-95 shadow-xs active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                            >
-                                {isSaving ? <Loader2 className="animate-spin w-4 h-4" /> : <Save className="w-4 h-4" />}
-                                <span>{hasExistingEntry ? 'Update Record' : 'Lodge Record'}</span>
-                            </button>
-                        )}
-                    </div>
-                </div>
-            </div>
-
-            {/* Padding to allow scrolling past sticky footer */}
-            <div className="h-24"></div>
 
             {/* Transfer to Daily Modal */}
             {isTransferModalOpen && (
@@ -3468,11 +4421,12 @@ export default function DataEntryTerminal() {
                                 <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 block">
                                     Daily Date
                                 </label>
-                                <input
-                                    type="date"
-                                    className="w-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2 text-sm rounded-md text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-blue-500"
+                                <InlineDatePicker
                                     value={transferDate}
-                                    onChange={(e) => setTransferDate(e.target.value)}
+                                    onChange={(val) => setTransferDate(val)}
+                                    allowClear={false}
+                                    placeholder="Select daily date"
+                                    className="h-9"
                                 />
                             </div>
                         </div>
@@ -3973,8 +4927,47 @@ export default function DataEntryTerminal() {
                                                 {/* 22. EMI Date */}
                                                 <TableCell className="p-2"><InlineDatePicker disabled={item.category === 'Forex'} value={item.category === 'Forex' ? '' : (item.emiDate || '')} onChange={(val: string) => handleUpdate('emiDate', val)} className="h-8 text-xs bg-transparent border-slate-200 dark:border-slate-700 disabled:opacity-50" /></TableCell>
 
-                                                {/* 23. Repayment Bank */}
-                                                <TableCell className="p-2"><Input disabled={item.category === 'Forex'} value={item.category === 'Forex' ? '' : (item.repaymentBank || '')} onChange={e => handleUpdate('repaymentBank', e.target.value)} placeholder={item.category === 'Forex' ? "N/A" : "Bank..."} className="h-8 text-xs bg-transparent border-slate-200 dark:border-slate-700 disabled:opacity-50" /></TableCell>
+                                                {/* 23. Repayment Bank — BoardUI Select with Bank Logos */}
+                                                <TableCell className="p-2">
+                                                    {(() => {
+                                                        const stagedBank = item.category === 'Forex' ? '' : (item.repaymentBank || '').trim();
+                                                        const bankList = stagedBank && !REPAYMENT_BANKS.includes(stagedBank)
+                                                            ? [stagedBank, ...REPAYMENT_BANKS]
+                                                            : REPAYMENT_BANKS;
+                                                        return (
+                                                            <BuiSelect
+                                                                aria-label="Repayment Bank"
+                                                                size="sm"
+                                                                placeholder={item.category === 'Forex' ? 'N/A' : 'Select bank...'}
+                                                                isDisabled={item.category === 'Forex'}
+                                                                selectedKey={stagedBank || null}
+                                                                onSelectionChange={(k) => handleUpdate('repaymentBank', String(k))}
+                                                                className="w-full min-w-[200px]"
+                                                                popoverClassName="min-w-[250px]"
+                                                                triggerClassName={TABLE_SELECT_TRIGGER}
+                                                                renderValue={
+                                                                    stagedBank
+                                                                        ? () => (
+                                                                              <span className="inline-flex items-center gap-2 min-w-0">
+                                                                                  <BankLogoBadge name={stagedBank} />
+                                                                                  <span className="truncate">{stagedBank}</span>
+                                                                              </span>
+                                                                          )
+                                                                        : undefined
+                                                                }
+                                                            >
+                                                                {bankList.map((bank) => (
+                                                                    <BuiSelectItem key={bank} id={bank} textValue={bank}>
+                                                                        <span className="inline-flex items-center gap-2">
+                                                                            <BankLogoBadge name={bank} />
+                                                                            <span>{bank}</span>
+                                                                        </span>
+                                                                    </BuiSelectItem>
+                                                                ))}
+                                                            </BuiSelect>
+                                                        );
+                                                    })()}
+                                                </TableCell>
 
                                                 {/* 24. Manager Name */}
                                                 <TableCell className="p-2">
@@ -4156,75 +5149,33 @@ export default function DataEntryTerminal() {
                 </div>
             )}
 
-            {/* Projection Modal */}
-            {isProjectionModalOpen && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-auto" onClick={() => setIsProjectionModalOpen(false)}>
-                    <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
-                    <div className="relative bg-white dark:bg-slate-900 rounded-xl w-full max-w-md overflow-hidden flex flex-col shadow-2xl" onClick={(e) => e.stopPropagation()}>
-                        <div className="p-6 border-b border-slate-100 dark:border-slate-800">
-                            <h2 className="text-xl font-bold text-slate-800 dark:text-white">Lodge Daily Projection</h2>
-                            <p className="text-sm text-slate-500 mt-1">Set the expected business projection for {dateStr}. This cannot be modified after 11 AM.</p>
-                        </div>
-                        <div className="p-6 flex flex-col gap-5 bg-slate-50 dark:bg-slate-900/50">
-                            {isProjectionLodged && (
-                                <div className="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 p-3 rounded-lg text-emerald-800 dark:text-emerald-300 text-xs font-medium">
-                                    <span className="font-bold uppercase tracking-wider block mb-1">Projection Already Set</span>
-                                    The target projection for today was previously lodged as ₹{lodgedProjectionAmount.toLocaleString('en-IN')}. You can override this by entering a new amount below.
-                                </div>
-                            )}
-                            <div>
-                                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3 block border-b border-slate-200 dark:border-slate-700 pb-2">
-                                    {isProjectionLodged ? 'Override Category Projections (₹)' : 'Category Projections (₹)'}
-                                </label>
-                                <div className="flex flex-col gap-3">
-                                    {Object.keys(projectionInputs).map((cat) => (
-                                        <div key={cat} className="flex items-center gap-3">
-                                            <span className="w-28 text-sm font-bold text-slate-700 dark:text-slate-300">{cat}</span>
-                                            <NumericFormat
-                                                value={projectionInputs[cat]}
-                                                onValueChange={(values) => setProjectionInputs(prev => ({ ...prev, [cat]: values.floatValue || 0 }))}
-                                                thousandSeparator=","
-                                                thousandsGroupStyle="lakh"
-                                                prefix="₹ "
-                                                className={`flex-1 bg-white dark:bg-slate-900 border ${isProjectionLodged ? 'border-emerald-500 text-emerald-600 dark:text-emerald-400 focus:ring-emerald-500' : 'border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white focus:ring-indigo-500'} p-2 text-md font-bold rounded-md focus:ring-2 outline-none transition-colors`}
-                                            />
-                                        </div>
-                                    ))}
-                                    <div className="flex items-center gap-3 pt-3 mt-1 border-t border-slate-200 dark:border-slate-700">
-                                        <span className="w-28 text-sm font-extrabold text-slate-900 dark:text-white uppercase tracking-wider">Total</span>
-                                        <div className="flex-1 p-2 text-lg font-black text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-900/20 rounded-md border border-indigo-100 dark:border-indigo-800/50">
-                                            ₹ {Object.values(projectionInputs).reduce((a, b) => a + (b || 0), 0).toLocaleString('en-IN')}
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                            <div>
-                                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2 block">
-                                    Reason / Remarks
-                                </label>
-                                <select
-                                    className="w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2 text-sm rounded-md text-slate-900 dark:text-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                                    value={projectionReason}
-                                    onChange={(e) => setProjectionReason(e.target.value)}
-                                >
-                                    <option value="Business as Usual">Business as Usual</option>
-                                    <option value="Holiday">Holiday</option>
-                                    <option value="Low Walk-ins Expected">Low Walk-ins Expected</option>
-                                    <option value="High Walk-ins Expected">High Walk-ins Expected</option>
-                                    <option value="Special Drive">Special Drive</option>
-                                    <option value="Other">Other</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div className="p-5 flex gap-3 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900">
-                            <Button variant="secondary" onClick={() => setIsProjectionModalOpen(false)} className="flex-1">Cancel</Button>
-                            <Button onClick={handleLodgeProjection} disabled={isLodgingProjection || Object.values(projectionInputs).reduce((a, b) => a + (b || 0), 0) < 0} className="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white shadow-lg">
-                                {isLodgingProjection ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Lodging...</> : 'Lodge Projection'}
-                            </Button>
-                        </div>
-                    </div>
-                </div>
-            )}
+            {/* BoardUI Daily Projection Modal */}
+            <DailyProjectionModal
+                isOpen={isProjectionModalOpen}
+                onOpenChange={setIsProjectionModalOpen}
+                dateStr={dateStr}
+                branchName={resolvedBranchDisplay}
+                projectionInputs={projectionInputs}
+                onChangeInput={(cat, amt) =>
+                    setProjectionInputs((prev) => ({ ...prev, [cat]: amt }))
+                }
+                onResetAll={() =>
+                    setProjectionInputs((prev) => {
+                        const cleared: Record<string, number> = {};
+                        Object.keys(prev).forEach((k) => {
+                            cleared[k] = 0;
+                        });
+                        return cleared;
+                    })
+                }
+                projectionReason={projectionReason}
+                onChangeReason={setProjectionReason}
+                isProjectionLodged={isProjectionLodged}
+                lodgedProjectionAmount={lodgedProjectionAmount}
+                isLodging={isLodgingProjection}
+                isBackdoor={isBackdoor}
+                onSubmit={handleLodgeProjection}
+            />
 
             {/* Success Modal */}
             {showSuccessModal && (
@@ -4319,28 +5270,42 @@ export default function DataEntryTerminal() {
                                                         {log.filename}
                                                     </TableCell>
                                                     <TableCell className="p-4 text-center whitespace-nowrap">
-                                                        <Button
-                                                            variant="secondary"
-                                                            size="sm"
-                                                            onClick={async () => {
-                                                                try {
-                                                                    const { data, error } = await supabase.storage.from("bulk_uploads").download(log.file_url);
-                                                                    if (error) throw error;
-                                                                    const url = URL.createObjectURL(data);
-                                                                    const a = document.createElement("a");
-                                                                    a.href = url;
-                                                                    a.download = log.filename;
-                                                                    a.click();
-                                                                    URL.revokeObjectURL(url);
-                                                                } catch (err) {
-                                                                    alert("Failed to download file.");
-                                                                }
-                                                            }}
-                                                            className="gap-2 text-xs h-8 border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                                        >
-                                                            <Download size={14} />
-                                                            Download File
-                                                        </Button>
+                                                        {log.file_url === 'TABLE_EXPORT' ? (
+                                                            <Chip variant="caption" color="cyan">
+                                                                Confidential Export
+                                                            </Chip>
+                                                        ) : log.file_url === 'SUPPORT_TICKET' ? (
+                                                            <Chip variant="caption" color="yellow">
+                                                                Support Ticket
+                                                            </Chip>
+                                                        ) : log.file_url === 'N/A' ? (
+                                                            <Chip variant="caption" color="neutral">
+                                                                Logged Event
+                                                            </Chip>
+                                                        ) : (
+                                                            <Button
+                                                                variant="secondary"
+                                                                size="sm"
+                                                                onClick={async () => {
+                                                                    try {
+                                                                        const { data, error } = await supabase.storage.from("bulk_uploads").download(log.file_url);
+                                                                        if (error) throw error;
+                                                                        const url = URL.createObjectURL(data);
+                                                                        const a = document.createElement("a");
+                                                                        a.href = url;
+                                                                        a.download = log.filename;
+                                                                        a.click();
+                                                                        URL.revokeObjectURL(url);
+                                                                    } catch (err) {
+                                                                        alert("Failed to download file.");
+                                                                    }
+                                                                }}
+                                                                className="gap-2 text-xs h-8 border-slate-200 dark:border-slate-700 bg-white/50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                                            >
+                                                                <Download size={14} />
+                                                                Download File
+                                                            </Button>
+                                                        )}
                                                     </TableCell>
                                                 </TableRow>
                                             ))
@@ -4352,6 +5317,26 @@ export default function DataEntryTerminal() {
                     </div>
                 </div>
             )}
+
+            {/* BoardUI Data Entry Support Assistant Drawer */}
+            <DataEntryHelpChat
+                isOpen={isHelpChatOpen}
+                onOpenChange={setIsHelpChatOpen}
+                liveContext={assistantLiveContext}
+                staffOptions={exportStaffOptions}
+            />
+
+            {/* BoardUI Confidential Table Export Modal */}
+            <ConfidentialExportModal
+                isOpen={isExportModalOpen}
+                onOpenChange={setIsExportModalOpen}
+                branchName={resolvedBranchDisplay}
+                periodLabel={exportPeriodLabel}
+                recordCount={filteredItemsWithIndex.length}
+                staffOptions={exportStaffOptions}
+                isExporting={isExportingTable}
+                onConfirmExport={handleConfidentialExport}
+            />
 
             {showDatePicker && (
                 <CustomDatePicker
