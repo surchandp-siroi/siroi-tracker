@@ -792,27 +792,30 @@ export default function ConsultantPayoutsPage() {
 
   return (
     <div className="w-full space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <h1 className="text-title-1-semibold text-text-primary">
-          Consultant Payout & Settlement Ledger
-        </h1>
+      {/* Header & BoardUI KPI Stat Cards — constrained to Dashboard width (1200px) */}
+      <div className="mx-auto w-full max-w-[1200px] space-y-6">
+        {/* Top Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <h1 className="text-title-1-semibold text-text-primary">
+            Consultant Payout & Settlement Ledger
+          </h1>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <BuiButton
-            variant="secondary"
-            size="small"
-            leadingIcon={RiFileExcel2Line}
-            onClick={handleExportExcel}
-            title="Export 13-column reconciliation sheet as Excel"
-          >
-            Export Excel
-          </BuiButton>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <BuiButton
+              variant="secondary"
+              size="small"
+              leadingIcon={RiFileExcel2Line}
+              onClick={handleExportExcel}
+              title="Export reconciliation sheet as Excel"
+            >
+              Export Excel
+            </BuiButton>
+          </div>
         </div>
-      </div>
 
-      {/* BoardUI KPI Stat Cards */}
-      <StatCards variant="footer" stats={payoutKpiStats} columns={4} />
+        {/* BoardUI KPI Stat Cards */}
+        <StatCards variant="footer" stats={payoutKpiStats} columns={4} />
+      </div>
 
       {/* BoardUI Data Table Section (Expands seamlessly in-place to Fullscreen Workspace) */}
       <div
