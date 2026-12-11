@@ -59,6 +59,7 @@ export interface EntryItem {
     consultantEmail?: string;
     rejectionRemark?: string;
     payoutPercentage?: number;
+    incomeRecordedDate?: string;
     commissionPercentage?: number;
     settlementStatus?: 'Not Settled' | 'Settled';
     settlementDate?: string;
@@ -268,7 +269,7 @@ interface DataState {
   setBranchTarget: (branchId: string, monthYear: string, targetAmount: number, authorId: string, productTargets?: Record<string, number>) => Promise<boolean>;
   setBranchTargetsBatch: (monthYear: string, targets: Array<{ branchId: string; targetAmount: number }>, authorId?: string | null) => Promise<boolean>;
   refreshOrgMembers: () => Promise<void>;
-  updateCommission: (entryId: string, itemIdx: number, updates: { payoutPercentage?: number, commissionPercentage?: number, settlementStatus?: 'Not Settled' | 'Settled', settlementDate?: string }) => Promise<boolean>;
+  updateCommission: (entryId: string, itemIdx: number, updates: { payoutPercentage?: number, incomeRecordedDate?: string, commissionPercentage?: number, settlementStatus?: 'Not Settled' | 'Settled', settlementDate?: string }) => Promise<boolean>;
 }
 
 let globalSubscription: any = null;

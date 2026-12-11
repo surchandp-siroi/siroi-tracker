@@ -174,9 +174,16 @@ export default function ProfitLossPage() {
     }
   }, [isAuthorized, fetchRecords]);
 
-  // Real-time Consultant Payouts computed per branch for the selected month from entries
-  const autoConsultantPayouts = useMemo(() => {
-    const map: Record<string, number> = {
+  // Real-time Loan Income (by incomeRecordedDate) & Consultant Payouts (by settlementDate) — both Net after 2% TDS
+  const autoPayoutFinancials = useMemo(() => {
+    const loanIncome: Record<string, number> = {
+      Guwahati: 0,
+      Imphal: 0,
+      Itanagar: 0,
+      'Nagaland & Mizoram': 0,
+      HO: 0
+    };
+    const consultantPayouts: Record<string, number> = {
       Guwahati: 0,
       Imphal: 0,
       Itanagar: 0,
@@ -184,26 +191,45 @@ export default function ProfitLossPage() {
       HO: 0
     };
 
-    entries.forEach(entry => {
-      (entry.items || []).forEach(item => {
-        const dateToCheck = item.disbursedDate || entry.entryDate;
-        if (dateToCheck && dateToCheck.startsWith(selectedMonth)) {
-          const hasConsultant = Boolean(item.consultantName?.trim() || item.consultantEmail?.trim());
-          if (hasConsultant) {
-            const comm = Number(item.commissionPercentage) || 0;
-            const disb = Number(item.disbursedAmount) || 0;
-            if (comm > 0 && disb > 0) {
-              const payout = (disb * comm) / 100;
-              const rawBranch = item.branchLocation || branches.find(b => b.id === entry.branchId)?.name || 'Guwahati';
-              const bName = normalizeBranchName(rawBranch);
-              map[bName] = (map[bName] || 0) + payout;
-            }
-          }
-        }
-      });
-    });
+    entries
+      .filter(entry => !entry.recordType || entry.recordType === 'achievement')
+      .forEach(entry => {
+        (entry.items || []).forEach(item => {
+          const disb = Number(item.disbursedAmount) || 0;
+          if (disb <= 0) return;
 
-    return map;
+          const rawBranch =
+            item.branchLocation ||
+            branches.find(b => b.id === entry.branchId)?.name ||
+            'Guwahati';
+          const bName = normalizeBranchName(rawBranch);
+
+          // 1. Siroi Loan Income: booked strictly in the month of `incomeRecordedDate` (Net after 2% TDS)
+          const incomeDate = (item.incomeRecordedDate || '').trim();
+          const payoutPct = Number(item.payoutPercentage) || 0;
+          if (incomeDate && incomeDate.startsWith(selectedMonth) && payoutPct > 0) {
+            const netLoanIncome = Math.round(disb * (payoutPct / 100) * 0.98 * 100) / 100;
+            loanIncome[bName] = (loanIncome[bName] || 0) + netLoanIncome;
+          }
+
+          // 2. Consultant Payout Expense: booked strictly in the month of `settlementDate` when Settled (Net after 2% TDS)
+          const hasConsultant = Boolean(item.consultantName?.trim() || item.consultantEmail?.trim());
+          const payoutDate = (item.settlementDate || '').trim();
+          const commPct = Number(item.commissionPercentage) || 0;
+          if (
+            hasConsultant &&
+            item.settlementStatus === 'Settled' &&
+            payoutDate &&
+            payoutDate.startsWith(selectedMonth) &&
+            commPct > 0
+          ) {
+            const netConsultantPayout = Math.round(disb * (commPct / 100) * 0.98 * 100) / 100;
+            consultantPayouts[bName] = (consultantPayouts[bName] || 0) + netConsultantPayout;
+          }
+        });
+      });
+
+    return { loanIncome, consultantPayouts };
   }, [entries, selectedMonth, branches]);
 
   // Aggregate P&L Matrix per branch
@@ -229,6 +255,10 @@ export default function ProfitLossPage() {
           incomeStreams[cat] += Number(r.amount) || 0;
         });
 
+      const manualLoanIncome = incomeStreams.Loans;
+      const autoLoanIncome = autoPayoutFinancials.loanIncome[branch.id] || 0;
+      incomeStreams.Loans = manualLoanIncome + autoLoanIncome;
+
       const totalIncome = Object.values(incomeStreams).reduce((a, b) => a + b, 0);
 
       // Expenses
@@ -251,8 +281,8 @@ export default function ProfitLossPage() {
           }
         });
 
-      // Total Consultant Commission = Auto from entries + Manual records
-      const autoPayout = autoConsultantPayouts[branch.id] || 0;
+      // Total Consultant Commission = Auto settled (by Payout Date, net 2% TDS) + Manual records
+      const autoPayout = autoPayoutFinancials.consultantPayouts[branch.id] || 0;
       const consultantPayout = autoPayout + manualConsultantPayouts;
 
       const totalExpenses = operatingExpenses + miscellaneousExpenses + consultantPayout;
@@ -262,6 +292,8 @@ export default function ProfitLossPage() {
       return {
         ...branch,
         incomeStreams,
+        autoLoanIncome,
+        manualLoanIncome,
         totalIncome,
         operatingExpenses,
         miscellaneousExpenses,
@@ -273,7 +305,7 @@ export default function ProfitLossPage() {
         profitMargin
       };
     });
-  }, [records, autoConsultantPayouts]);
+  }, [records, autoPayoutFinancials]);
 
   // Overall Company Totals
   const companySummary = useMemo(() => {
@@ -870,7 +902,14 @@ export default function ProfitLossPage() {
 
                         {/* Income */}
                         <td className="py-4 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
-                          <span className="text-emerald-600 dark:text-emerald-400">
+                          <span
+                            className="text-emerald-600 dark:text-emerald-400"
+                            title={
+                              row.autoLoanIncome > 0
+                                ? `Auto Loan Payouts (net 2% TDS): ${formatInr(row.autoLoanIncome)} | Manual Income: ${formatInr(row.totalIncome - row.autoLoanIncome)}`
+                                : undefined
+                            }
+                          >
                             {formatInr(row.totalIncome)}
                           </span>
                         </td>
@@ -882,7 +921,7 @@ export default function ProfitLossPage() {
 
                         {/* Consultant Payout */}
                         <td className="py-4 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
-                          <span title={`Auto calculated: ${formatInr(row.autoConsultantPayout)} | Manual vouchers: ${formatInr(row.manualConsultantPayout)}`}>
+                          <span title={`Auto settled (net 2% TDS): ${formatInr(row.autoConsultantPayout)} | Manual vouchers: ${formatInr(row.manualConsultantPayout)}`}>
                             {formatInr(row.consultantPayout)}
                           </span>
                         </td>
@@ -1096,8 +1135,17 @@ export default function ProfitLossPage() {
                     <div key={cat.id} className="p-3.5 rounded-2xl bg-background-tertiary-default border border-separator-border space-y-1.5">
                       <div className="flex items-center justify-between">
                         <div>
-                          <span className="text-xs font-bold text-text-primary block">{cat.name}</span>
-                          <span className="text-[10px] text-text-tertiary">{cat.examples}</span>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-text-primary block">{cat.name}</span>
+                            {cat.id === 'Loans' && currentDeepDiveData.autoLoanIncome > 0 && (
+                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">Auto</span>
+                            )}
+                          </div>
+                          <span className="text-[10px] text-text-tertiary">
+                            {cat.id === 'Loans' && currentDeepDiveData.autoLoanIncome > 0
+                              ? `Auto payouts (net 2% TDS): ${formatInr(currentDeepDiveData.autoLoanIncome)} | Manual vouchers: ${formatInr(currentDeepDiveData.manualLoanIncome)}`
+                              : cat.examples}
+                          </span>
                         </div>
                         <div className="text-right">
                           <span className="font-mono text-xs font-bold text-text-primary block">{formatInr(amt)}</span>
@@ -1192,7 +1240,7 @@ export default function ProfitLossPage() {
                         <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">Auto</span>
                       </div>
                       <span className="text-[10px] text-slate-400">
-                        Auto entries: {formatInr(currentDeepDiveData.autoConsultantPayout)} | Manual vouchers: {formatInr(currentDeepDiveData.manualConsultantPayout)}
+                        Auto settled (net 2% TDS): {formatInr(currentDeepDiveData.autoConsultantPayout)} | Manual vouchers: {formatInr(currentDeepDiveData.manualConsultantPayout)}
                       </span>
                     </div>
                     <div className="text-right">

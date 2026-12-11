@@ -270,6 +270,7 @@ export default function ConsultantPayoutsPage() {
   const [currentPage, setCurrentPage] = useState(1);
 
   const [payoutPercentages, setPayoutPercentages] = useState<Record<string, string>>({});
+  const [draftIncomeDates, setDraftIncomeDates] = useState<Record<string, string>>({});
   const [commissions, setCommissions] = useState<Record<string, string>>({});
   const [draftStatuses, setDraftStatuses] = useState<Record<string, 'Not Settled' | 'Settled'>>({});
   const [draftDates, setDraftDates] = useState<Record<string, string>>({});
@@ -360,8 +361,16 @@ export default function ConsultantPayoutsPage() {
     setCommissions((prev) => ({ ...prev, [itemId]: cleaned }));
   };
 
-  const handleStatusChange = (itemId: string, val: 'Not Settled' | 'Settled') => {
+  const handleIncomeDateChange = (itemId: string, val: string) => {
+    setDraftIncomeDates((prev) => ({ ...prev, [itemId]: val }));
+  };
+
+  const handleStatusChange = (itemId: string, val: 'Not Settled' | 'Settled', existingSettlementDate?: string) => {
     setDraftStatuses((prev) => ({ ...prev, [itemId]: val }));
+    if (val === 'Settled' && !draftDates[itemId] && !existingSettlementDate) {
+      const todayIso = new Date().toISOString().split('T')[0];
+      setDraftDates((prev) => ({ ...prev, [itemId]: todayIso }));
+    }
   };
 
   const handleDateChange = (itemId: string, val: string) => {
@@ -515,10 +524,12 @@ export default function ConsultantPayoutsPage() {
   // Items with pending draft edits
   const pendingSaves = useMemo(() => {
     return filteredItems.filter((item) => {
-      const isEditing =
-        editingIds[item._uniqueId] ||
-        item.commissionPercentage === undefined ||
-        item.payoutPercentage === undefined;
+      const isUntouchedRow =
+        item.commissionPercentage === undefined &&
+        item.payoutPercentage === undefined &&
+        !item.incomeRecordedDate &&
+        item.settlementStatus !== 'Settled';
+      const isEditing = editingIds[item._uniqueId] || isUntouchedRow;
       const pRaw = payoutPercentages[item._uniqueId];
       const hasValidDraftPayout =
         pRaw !== undefined &&
@@ -528,14 +539,15 @@ export default function ConsultantPayoutsPage() {
       return (
         isEditing &&
         (hasValidDraftPayout ||
+          draftIncomeDates[item._uniqueId] !== undefined ||
           (commissions[item._uniqueId] !== undefined && commissions[item._uniqueId] !== '') ||
           draftStatuses[item._uniqueId] !== undefined ||
           draftDates[item._uniqueId] !== undefined)
       );
     });
-  }, [filteredItems, editingIds, payoutPercentages, commissions, draftStatuses, draftDates]);
+  }, [filteredItems, editingIds, payoutPercentages, draftIncomeDates, commissions, draftStatuses, draftDates]);
 
-  // Single Item Save Handler
+  // Single Item Save Handler (supports independent Bank Income vs Spot Consultant Payout saves)
   const handleSaveItem = async (item: any) => {
     const pStr = payoutPercentages[item._uniqueId];
     if (pStr !== undefined && pStr !== '') {
@@ -545,24 +557,49 @@ export default function ConsultantPayoutsPage() {
         return false;
       }
     }
-    const pVal = pStr !== undefined && pStr !== '' ? parseFloat(pStr) : item.payoutPercentage;
-    if (pVal !== undefined && (pVal <= 0 || pVal > MAX_PAYOUT_PERCENT)) {
+    const pVal =
+      pStr !== undefined
+        ? pStr === ''
+          ? undefined
+          : parseFloat(pStr)
+        : item.payoutPercentage;
+    if (pVal !== undefined && (isNaN(pVal) || pVal <= 0 || pVal > MAX_PAYOUT_PERCENT)) {
       toast.error('Payout (%) must be greater than 0% and at most 50%.');
       return false;
     }
 
     const cStr = commissions[item._uniqueId];
-    const cVal = cStr !== undefined && cStr !== '' ? parseFloat(cStr) : item.commissionPercentage;
+    const cVal =
+      cStr !== undefined
+        ? cStr === ''
+          ? undefined
+          : parseFloat(cStr)
+        : item.commissionPercentage;
+
+    const newIncomeDate =
+      draftIncomeDates[item._uniqueId] !== undefined
+        ? draftIncomeDates[item._uniqueId]
+        : item.incomeRecordedDate || '';
 
     const newStatus = draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
-    const newDate = draftDates[item._uniqueId] ?? (item.settlementDate || '');
+    const newDate =
+      draftDates[item._uniqueId] !== undefined
+        ? draftDates[item._uniqueId]
+        : item.settlementDate || '';
+
+    if (newStatus === 'Settled' && !newDate) {
+      toast.error('Please select a Payout date before marking as Settled.');
+      return false;
+    }
 
     const updates: {
       payoutPercentage?: number;
+      incomeRecordedDate?: string;
       commissionPercentage?: number;
       settlementStatus?: 'Not Settled' | 'Settled';
       settlementDate?: string;
     } = {
+      incomeRecordedDate: newIncomeDate,
       settlementStatus: newStatus,
       settlementDate: newDate,
     };
@@ -573,8 +610,34 @@ export default function ConsultantPayoutsPage() {
     const success = await updateCommission(item._entryId, item._itemIdx, updates);
     if (success) {
       setEditingIds((prev) => ({ ...prev, [item._uniqueId]: false }));
+      setPayoutPercentages((prev) => {
+        const next = { ...prev };
+        delete next[item._uniqueId];
+        return next;
+      });
+      setDraftIncomeDates((prev) => {
+        const next = { ...prev };
+        delete next[item._uniqueId];
+        return next;
+      });
+      setCommissions((prev) => {
+        const next = { ...prev };
+        delete next[item._uniqueId];
+        return next;
+      });
+      setDraftStatuses((prev) => {
+        const next = { ...prev };
+        delete next[item._uniqueId];
+        return next;
+      });
+      setDraftDates((prev) => {
+        const next = { ...prev };
+        delete next[item._uniqueId];
+        return next;
+      });
       toast.success(`Saved payout record for ${item.customerName || item.consultantName || 'row'}`);
 
+      // Consultant settlement email fires strictly on transition to Settled
       if (newStatus === 'Settled' && item.settlementStatus !== 'Settled') {
         const { netSettlement } = computePayoutMetrics(item.disbursedAmount, pVal || 0, cVal || 0);
         triggerNotification('payout_settled', {
@@ -606,7 +669,14 @@ export default function ConsultantPayoutsPage() {
       const cVal = cDraft !== undefined && cDraft !== '' ? parseFloat(cDraft) : item.commissionPercentage || 0;
 
       const status = draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
-      const sDate = draftDates[item._uniqueId] ?? (item.settlementDate || '-');
+      const iDate =
+        draftIncomeDates[item._uniqueId] !== undefined
+          ? draftIncomeDates[item._uniqueId] || '-'
+          : item.incomeRecordedDate || '-';
+      const sDate =
+        draftDates[item._uniqueId] !== undefined
+          ? draftDates[item._uniqueId] || '-'
+          : item.settlementDate || '-';
 
       const { netPayout, netSettlement, netRevenue } = computePayoutMetrics(
         item.disbursedAmount,
@@ -620,13 +690,15 @@ export default function ConsultantPayoutsPage() {
         'CONSULTANT NAME': item.consultantName || 'Unknown',
         'CONSULTANT EMAIL': item.consultantEmail || '-',
         'CUSTOMER NAME': item.customerName || '-',
+        'CHANNEL PARTNER': item.channel || '-',
         'DISBURSED AMOUNT': item.disbursedAmount || 0,
         'PAYOUT (%)': pVal || 0,
         'PAYOUT AMOUNT': pVal > 0 ? netPayout : 0,
+        'INCOME DATE': iDate,
         'COMMISSION (%)': cVal || 0,
         'SETTLEMENT': cVal > 0 ? netSettlement : 0,
         'STATUS': status,
-        'DATE OF SETTLEMANT': sDate,
+        'PAYOUT DATE': sDate,
         'REVENUE': pVal > 0 || cVal > 0 ? netRevenue : 0,
       };
     });
@@ -892,7 +964,7 @@ export default function ConsultantPayoutsPage() {
                 selectionMode="none"
                 containerClassName={cx(isFullscreen && 'overflow-visible')}
                 className={cx(
-                  'w-full min-w-[1440px] [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
+                  'w-full min-w-[1590px] [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
                   isFullscreen && '[&_th]:sticky [&_th]:top-0 [&_th]:z-20'
                 )}
               >
@@ -968,6 +1040,10 @@ export default function ConsultantPayoutsPage() {
                   Payout amt
                 </TableColumn>
 
+                <TableColumn id="incomeDate" className="min-w-[150px]">
+                  Income date
+                </TableColumn>
+
                 <TableColumn id="commissionPct" className="min-w-[120px]">
                   Commission (%)
                 </TableColumn>
@@ -981,7 +1057,7 @@ export default function ConsultantPayoutsPage() {
                 </TableColumn>
 
                 <TableColumn id="settlementDate" className="min-w-[150px]">
-                  Settlement date
+                  Payout date
                 </TableColumn>
 
                 <TableColumn id="revenue" className="min-w-[120px]">
@@ -1013,10 +1089,12 @@ export default function ConsultantPayoutsPage() {
                 )}
               >
                 {paginatedItems.map((item) => {
-                  const isEditing =
-                    editingIds[item._uniqueId] ||
-                    item.commissionPercentage === undefined ||
-                    item.payoutPercentage === undefined;
+                  const isUntouchedRow =
+                    item.commissionPercentage === undefined &&
+                    item.payoutPercentage === undefined &&
+                    !item.incomeRecordedDate &&
+                    item.settlementStatus !== 'Settled';
+                  const isEditing = editingIds[item._uniqueId] || isUntouchedRow;
 
                   const draftPayout =
                     payoutPercentages[item._uniqueId] !== undefined
@@ -1024,6 +1102,11 @@ export default function ConsultantPayoutsPage() {
                       : item.payoutPercentage !== undefined && item.payoutPercentage > 0
                         ? item.payoutPercentage.toString()
                         : '';
+
+                  const draftIncomeDate =
+                    draftIncomeDates[item._uniqueId] !== undefined
+                      ? draftIncomeDates[item._uniqueId]
+                      : item.incomeRecordedDate || '';
 
                   const draftComm =
                     commissions[item._uniqueId] !== undefined
@@ -1034,7 +1117,10 @@ export default function ConsultantPayoutsPage() {
 
                   const draftStatus =
                     draftStatuses[item._uniqueId] ?? (item.settlementStatus || 'Not Settled');
-                  const draftDate = draftDates[item._uniqueId] ?? (item.settlementDate || '');
+                  const draftDate =
+                    draftDates[item._uniqueId] !== undefined
+                      ? draftDates[item._uniqueId]
+                      : item.settlementDate || '';
 
                   const rawPVal =
                     draftPayout !== '' ? parseFloat(draftPayout) : item.payoutPercentage || 0;
@@ -1171,6 +1257,31 @@ export default function ConsultantPayoutsPage() {
                         )}
                       </TableCell>
 
+                      {/* 8b. Income Date (Recorded in Branch P&L) */}
+                      <TableCell className="whitespace-nowrap">
+                        {isEditing ? (
+                          <TextField
+                            size="small"
+                            value={draftIncomeDate}
+                            onChange={(val) => handleIncomeDateChange(item._uniqueId, val)}
+                            aria-label={`Income date for ${item.customerName || 'customer'}`}
+                            className="w-[138px]"
+                          >
+                            <InputBase
+                              type="date"
+                              onKeyDown={(e) => e.stopPropagation()}
+                              className="text-caption-1-semibold tabular-nums"
+                            />
+                          </TextField>
+                        ) : item.incomeRecordedDate ? (
+                          <span className="text-body-medium tabular-nums text-text-secondary">
+                            {formatDate(item.incomeRecordedDate)}
+                          </span>
+                        ) : (
+                          <span className="text-text-tertiary">—</span>
+                        )}
+                      </TableCell>
+
                       {/* 9. Commission (%) */}
                       <TableCell>
                         {isEditing ? (
@@ -1222,7 +1333,11 @@ export default function ConsultantPayoutsPage() {
                             size="md"
                             selectedKey={draftStatus}
                             onSelectionChange={(k) =>
-                              handleStatusChange(item._uniqueId, k as 'Not Settled' | 'Settled')
+                              handleStatusChange(
+                                item._uniqueId,
+                                k as 'Not Settled' | 'Settled',
+                                item.settlementDate
+                              )
                             }
                             className="w-[144px]"
                           >
