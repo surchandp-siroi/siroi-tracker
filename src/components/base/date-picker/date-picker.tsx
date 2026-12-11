@@ -12,6 +12,7 @@ import { Button } from "@/components/base/buttons/button";
 import {
   DateChipInput,
   MonthPanel,
+  formatChipDate,
   formatTriggerDate,
   popoverClassName,
   triggerButtonClassName,
@@ -56,6 +57,13 @@ export interface DatePickerProps {
   triggerRef?: RefObject<HTMLElement | null>;
   isOpen?: boolean;
   onOpenChange?: (isOpen: boolean) => void;
+  /** Render the selected date pill in the popover footer as read-only so dates
+   *  can strictly only be picked from the calendar grid (no manual typing). */
+  strictCalendarOnly?: boolean;
+  /** Show a Clear action inside the popover footer when a date is set. */
+  allowClear?: boolean;
+  /** Placeholder text shown on the trigger when no date is selected. */
+  placeholder?: string;
 }
 
 export function DatePicker({
@@ -68,6 +76,9 @@ export function DatePicker({
   triggerRef: externalTriggerRef,
   isOpen: controlledIsOpen,
   onOpenChange: controlledOnOpenChange,
+  strictCalendarOnly = false,
+  allowClear = false,
+  placeholder = "Select date",
 }: DatePickerProps) {
   const localize = useTemplateCopy();
   const { locale } = useLocale();
@@ -128,9 +139,14 @@ export function DatePicker({
           onClick={() => openChange(!isOpen)}
           className={cx(triggerButtonClassName, className)}
         >
-          <RiCalendarLine className="size-5 shrink-0 text-foreground-icon-primary" aria-hidden />
-          <span className="flex items-center justify-center whitespace-nowrap px-1 text-body-medium text-text-primary">
-            {committedValue ? formatTriggerDate(committedValue, locale) : "Select date"}
+          <RiCalendarLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
+          <span
+            className={cx(
+              "flex items-center justify-center whitespace-nowrap px-1 text-body-2-medium tabular-nums",
+              committedValue ? "text-text-primary" : "text-text-placeholder",
+            )}
+          >
+            {committedValue ? formatTriggerDate(committedValue, locale) : placeholder}
           </span>
         </button>
       )}
@@ -148,8 +164,8 @@ export function DatePicker({
           <Calendar key={openKey} aria-label={ariaLabel} value={pendingValue} onChange={setPendingValue}>
             <div className="flex flex-col pt-2 pe-2 pb-3 ps-2">
               <MonthPanel offset={0} showPrev showNext />
-              <div className="flex items-center justify-between pt-3 pe-4 ps-4">
-                <div>
+              <div className="flex items-center justify-between gap-2 pt-3 pe-4 ps-4">
+                <div className="flex items-center gap-2">
                   <AnimatePresence>
                     {pendingValue && (
                       <motion.div
@@ -159,10 +175,28 @@ export function DatePicker({
                         exit={{ opacity: 0, y: -12 }}
                         transition={{ duration: 0.25, ease: [0.34, 1.2, 0.64, 1] }}
                       >
-                        <DateChipInput date={pendingValue} label="Date" onCommit={setPendingValue} />
+                        {strictCalendarOnly ? (
+                          <span
+                            dir="ltr"
+                            className="inline-flex h-9 items-center rounded-2lg border border-border-button-default bg-background-primary-default px-2.5 text-body-2-medium tabular-nums text-text-primary shadow-xs select-none"
+                          >
+                            {formatChipDate(pendingValue)}
+                          </span>
+                        ) : (
+                          <DateChipInput date={pendingValue} label="Date" onCommit={setPendingValue} />
+                        )}
                       </motion.div>
                     )}
                   </AnimatePresence>
+                  {allowClear && committedValue && (
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onClick={() => commit(null)}
+                    >
+                      Clear
+                    </Button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2.5">
                   <Button

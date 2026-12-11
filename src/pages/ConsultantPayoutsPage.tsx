@@ -28,6 +28,8 @@ import { Tooltip, TooltipTrigger } from '@/components/base/tooltip/tooltip';
 import { StatCards, type Stat } from '@/components/application/dashboard/stat-cards';
 import { ChevronSortDown } from '@/components/foundations/icons/chevrons';
 import { ScrollFade, useScrollFade } from '@/components/foundations/scroll-fade/scroll-fade';
+import { parseDate, type CalendarDate } from '@internationalized/date';
+import { DatePicker } from '@/components/base/date-picker/date-picker';
 import { MonthPicker } from '@/components/ui/month-picker';
 import { triggerNotification } from '@/lib/notifications';
 import { getBankLogoPath } from '@/utils/bankMapper';
@@ -35,7 +37,9 @@ import { cx } from '@/utils/cx';
 import {
   RiCheckLine,
   RiCoinsFill,
+  RiContractLeftLine,
   RiEditLine,
+  RiExpandRightLine,
   RiFileExcel2Line,
   RiFullscreenExitLine,
   RiFullscreenLine,
@@ -45,6 +49,7 @@ import {
   RiMailLine,
   RiSearchLine,
   RiTimeLine,
+  RiUser3Line,
   RiWallet3Fill,
 } from '@remixicon/react';
 import * as XLSX from 'xlsx';
@@ -168,6 +173,22 @@ const formatDate = (dateStr: string | undefined | null) => {
   return `${day} ${month} ${year}`;
 };
 
+const isoToCalendarDate = (raw?: string | null): CalendarDate | null => {
+  if (!raw) return null;
+  const match = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+  if (!match) return null;
+  try {
+    return parseDate(match[1]);
+  } catch {
+    return null;
+  }
+};
+
+const calendarDateToIso = (date: CalendarDate | null): string => {
+  if (!date) return '';
+  return `${String(date.year).padStart(4, '0')}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`;
+};
+
 const formatInr = (val?: number | null) => {
   if (val === null || val === undefined || isNaN(val)) return '₹0';
   return '₹' + Math.round(val).toLocaleString('en-IN');
@@ -263,6 +284,7 @@ export default function ConsultantPayoutsPage() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('normal');
   const isFullscreen = viewMode === 'fullscreen';
+  const [isCustomerExpanded, setIsCustomerExpanded] = useState(false);
   const scrollFade = useScrollFade();
 
   const [sortField, setSortField] = useState<SortField | null>(null);
@@ -964,7 +986,8 @@ export default function ConsultantPayoutsPage() {
                 selectionMode="none"
                 containerClassName={cx(isFullscreen && 'overflow-visible')}
                 className={cx(
-                  'w-full min-w-[1590px] [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
+                  'w-full [&_th:first-child]:ps-5 [&_td:first-child]:ps-5 [&_th:last-child]:pe-5 [&_td:last-child]:pe-5',
+                  isCustomerExpanded ? 'min-w-[1620px]' : 'min-w-[1500px]',
                   isFullscreen && '[&_th]:sticky [&_th]:top-0 [&_th]:z-20'
                 )}
               >
@@ -1006,15 +1029,53 @@ export default function ConsultantPayoutsPage() {
                   Email
                 </TableColumn>
 
-                <TableColumn id="customer" className="min-w-[168px]">
-                  <button
-                    type="button"
-                    onClick={() => toggleSort('customerName')}
-                    className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
-                  >
-                    Customer
-                    <SortChevron active={sortField === 'customerName'} dir={sortDir} />
-                  </button>
+                <TableColumn
+                  id="customer"
+                  className={cx(
+                    'transition-[width,min-width] duration-150 ease-out',
+                    isCustomerExpanded ? 'min-w-[176px]' : 'w-[58px] min-w-[58px]'
+                  )}
+                >
+                  {isCustomerExpanded ? (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort('customerName')}
+                        className="inline-flex cursor-pointer items-center gap-1 text-text-tertiary hover:text-text-secondary transition-colors whitespace-nowrap"
+                      >
+                        Customer
+                        <SortChevron active={sortField === 'customerName'} dir={sortDir} />
+                      </button>
+                      <TooltipTrigger delay={150}>
+                        <Focusable>
+                          <button
+                            type="button"
+                            onClick={() => setIsCustomerExpanded(false)}
+                            aria-label="Collapse customer column"
+                            className="inline-flex size-5 cursor-pointer items-center justify-center rounded-md text-foreground-icon-tertiary transition-colors hover:bg-background-secondary-hover hover:text-foreground-icon-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                          >
+                            <RiContractLeftLine className="size-3.5" aria-hidden />
+                          </button>
+                        </Focusable>
+                        <Tooltip size="md">Collapse customer</Tooltip>
+                      </TooltipTrigger>
+                    </div>
+                  ) : (
+                    <TooltipTrigger delay={150}>
+                      <Focusable>
+                        <button
+                          type="button"
+                          onClick={() => setIsCustomerExpanded(true)}
+                          aria-label="Expand customer column"
+                          className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1 py-0.5 text-text-tertiary transition-colors hover:bg-background-secondary-hover hover:text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                        >
+                          <RiUser3Line className="size-3.5" aria-hidden />
+                          <RiExpandRightLine className="size-3" aria-hidden />
+                        </button>
+                      </Focusable>
+                      <Tooltip size="md">Expand customer names</Tooltip>
+                    </TooltipTrigger>
+                  )}
                 </TableColumn>
 
                 <TableColumn id="channel" className="min-w-[76px]">
@@ -1040,7 +1101,7 @@ export default function ConsultantPayoutsPage() {
                   Payout amt
                 </TableColumn>
 
-                <TableColumn id="incomeDate" className="min-w-[150px]">
+                <TableColumn id="incomeDate" className="min-w-[164px]">
                   Income date
                 </TableColumn>
 
@@ -1056,7 +1117,7 @@ export default function ConsultantPayoutsPage() {
                   Status
                 </TableColumn>
 
-                <TableColumn id="settlementDate" className="min-w-[150px]">
+                <TableColumn id="settlementDate" className="min-w-[164px]">
                   Payout date
                 </TableColumn>
 
@@ -1187,11 +1248,27 @@ export default function ConsultantPayoutsPage() {
                         <EmailActionCell email={item.consultantEmail} />
                       </TableCell>
 
-                      {/* 5. Customer Name */}
+                      {/* 5. Customer Name (Collapsible — compact tooltip icon by default, click to expand) */}
                       <TableCell className="whitespace-nowrap">
-                        <span className="text-body-medium text-text-primary">
-                          {item.customerName || '—'}
-                        </span>
+                        {isCustomerExpanded ? (
+                          <span className="text-body-medium text-text-primary">
+                            {item.customerName || '—'}
+                          </span>
+                        ) : item.customerName ? (
+                          <TooltipTrigger delay={150}>
+                            <Focusable>
+                              <IconButton
+                                icon={RiUser3Line}
+                                size="small"
+                                aria-label={`Customer: ${item.customerName} (click to expand)`}
+                                onClick={() => setIsCustomerExpanded(true)}
+                              />
+                            </Focusable>
+                            <Tooltip size="md">{item.customerName}</Tooltip>
+                          </TooltipTrigger>
+                        ) : (
+                          <span className="text-body-medium text-text-tertiary">—</span>
+                        )}
                       </TableCell>
 
                       {/* 6. Channel Partner (Bank Logo Only) */}
@@ -1257,22 +1334,20 @@ export default function ConsultantPayoutsPage() {
                         )}
                       </TableCell>
 
-                      {/* 8b. Income Date (Recorded in Branch P&L) */}
+                      {/* 8b. Income Date (Recorded in Branch P&L — strict BoardUI calendar dropdown) */}
                       <TableCell className="whitespace-nowrap">
                         {isEditing ? (
-                          <TextField
-                            size="small"
-                            value={draftIncomeDate}
-                            onChange={(val) => handleIncomeDateChange(item._uniqueId, val)}
+                          <DatePicker
+                            value={isoToCalendarDate(draftIncomeDate)}
+                            onChange={(val) =>
+                              handleIncomeDateChange(item._uniqueId, calendarDateToIso(val))
+                            }
+                            strictCalendarOnly
+                            allowClear
+                            placeholder="Select date"
                             aria-label={`Income date for ${item.customerName || 'customer'}`}
-                            className="w-[138px]"
-                          >
-                            <InputBase
-                              type="date"
-                              onKeyDown={(e) => e.stopPropagation()}
-                              className="text-caption-1-semibold tabular-nums"
-                            />
-                          </TextField>
+                            className="h-8 w-[148px] gap-1.5 px-2.5 py-1"
+                          />
                         ) : item.incomeRecordedDate ? (
                           <span className="text-body-medium tabular-nums text-text-secondary">
                             {formatDate(item.incomeRecordedDate)}
@@ -1360,22 +1435,19 @@ export default function ConsultantPayoutsPage() {
                         )}
                       </TableCell>
 
-                      {/* 12. Date of Settlement */}
+                      {/* 12. Payout Date (strict BoardUI calendar dropdown) */}
                       <TableCell className="whitespace-nowrap">
                         {isEditing && draftStatus === 'Settled' ? (
-                          <TextField
-                            size="small"
-                            value={draftDate}
-                            onChange={(val) => handleDateChange(item._uniqueId, val)}
-                            aria-label={`Settlement date for ${item.customerName || 'customer'}`}
-                            className="w-[138px]"
-                          >
-                            <InputBase
-                              type="date"
-                              onKeyDown={(e) => e.stopPropagation()}
-                              className="text-caption-1-semibold tabular-nums"
-                            />
-                          </TextField>
+                          <DatePicker
+                            value={isoToCalendarDate(draftDate)}
+                            onChange={(val) =>
+                              handleDateChange(item._uniqueId, calendarDateToIso(val))
+                            }
+                            strictCalendarOnly
+                            placeholder="Select date"
+                            aria-label={`Payout date for ${item.customerName || 'customer'}`}
+                            className="h-8 w-[148px] gap-1.5 px-2.5 py-1"
+                          />
                         ) : item.settlementStatus === 'Settled' ? (
                           <span className="text-body-medium tabular-nums text-text-secondary">
                             {formatDate(item.settlementDate)}
