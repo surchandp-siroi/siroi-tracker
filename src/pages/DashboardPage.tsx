@@ -1,4 +1,4 @@
-import { useDataStore, filterEntriesForViewer } from '@/store/useDataStore';
+import { useDataStore, filterEntriesForViewer, normalizeEntryCategory } from '@/store/useDataStore';
 import { useAuthStore, INITIAL_AUTHORIZED_USERS, isSharjuAccount, canManageBranchTargets } from '@/store/useAuthStore';
 import { Focusable } from 'react-aria-components';
 import { Button as BuiButton } from '@/components/base/buttons/button';
@@ -244,6 +244,25 @@ const BranchFlipCard = ({ branch, productsList, productColors, branchColor }: an
   );
 };
 
+const getAchievedItemAmount = (item: any): number => {
+  const cat = normalizeEntryCategory(item?.category, item?.product);
+  const fStatus = (item?.fileStatus || '').trim().toLowerCase();
+  const isRejected = fStatus === 'rejected' || fStatus === 'customer reject';
+
+  if (cat === 'Loan') {
+    return Number(item?.disbursedAmount) || 0;
+  }
+  if (cat === 'Insurance') {
+    return fStatus === 'issued' || fStatus === 'policy issued'
+      ? (Number(item?.disbursedAmount) || Number(item?.amount) || 0)
+      : 0;
+  }
+  if (cat === 'Forex' || cat === 'Investments' || cat === 'Consultancy') {
+    return isRejected ? 0 : (Number(item?.disbursedAmount) || Number(item?.amount) || 0);
+  }
+  return isRejected ? 0 : (Number(item?.disbursedAmount) || Number(item?.amount) || 0);
+};
+
 export default function DashboardOverview() {
   const { products, channels, branches, entries, branchTargets, setBranchTarget, setBranchTargetsBatch, hiddenConsultantLookup } = useDataStore();
   const {
@@ -437,18 +456,8 @@ export default function DashboardOverview() {
 
       if (isAch && edFyStart === sdFyStart && ed <= sd) {
         entry.items.forEach(item => {
-          const cat = item.category || 'Loan';
           const prod = item.product || 'Personal Loan';
-          let achAmt = 0;
-          if (cat === 'Loan') {
-            achAmt = Number(item.disbursedAmount) || 0;
-          } else if (cat === 'Insurance') {
-            achAmt = item.fileStatus === 'Issued' ? (Number(item.amount) || 0) : 0;
-          } else if (cat === 'Investments' || cat === 'Forex' || cat === 'Consultancy') {
-            achAmt = Number(item.disbursedAmount) || Number(item.amount) || 0;
-          } else {
-            achAmt = Number(item.disbursedAmount) || Number(item.amount) || 0;
-          }
+          const achAmt = getAchievedItemAmount(item);
 
           if (!metrics[prod]) metrics[prod] = { ftd: 0, mtd: 0, ytd: 0, ftdCount: 0, mtdCount: 0, ytdCount: 0 };
 
@@ -540,22 +549,9 @@ export default function DashboardOverview() {
           else if (pLower.includes('gst')) prod = 'GST filing';
           else if (pLower.includes('itr')) prod = 'ITR filing';
 
-          let achAmt = 0;
-          let projAmt = 0;
-
-          if (item.category === 'Loan') {
-            achAmt = Number(item.disbursedAmount) || 0;
-            projAmt = Number(item.amount) || 0;
-          } else if (item.category === 'Insurance') {
-            achAmt = item.fileStatus === 'Issued' ? (Number(item.amount) || 0) : 0;
-            projAmt = Number(item.amount) || 0;
-          } else if (item.category === 'Investments' || item.category === 'Consultancy' || item.category === 'Forex') {
-            achAmt = Number(item.amount) || Number(item.disbursedAmount) || 0;
-            projAmt = (item.category === 'Consultancy') ? 0 : (Number(item.amount) || 0);
-          } else {
-            achAmt = Number(item.disbursedAmount) || Number(item.amount) || 0;
-            projAmt = Number(item.amount) || 0;
-          }
+          const normCat = normalizeEntryCategory(item.category, item.product);
+          const achAmt = getAchievedItemAmount(item);
+          const projAmt = normCat === 'Consultancy' ? 0 : (Number(item.amount) || 0);
 
           if (isAch) {
             catMap.set(prod, (catMap.get(prod) || 0) + achAmt);
@@ -671,11 +667,7 @@ export default function DashboardOverview() {
           else if (pLower.includes('gst')) prod = 'GST filing';
           else if (pLower.includes('itr')) prod = 'ITR filing';
 
-          let achAmt = 0;
-          if (item.category === 'Loan') achAmt = (Number(item.disbursedAmount) || 0);
-          else if (item.category === 'Insurance') achAmt = (item.fileStatus === 'Issued' ? (Number(item.amount) || 0) : 0);
-          else if (item.category === 'Investments' || item.category === 'Consultancy' || item.category === 'Forex') achAmt = (Number(item.amount) || Number(item.disbursedAmount) || 0);
-          else achAmt = (Number(item.disbursedAmount) || Number(item.amount) || 0);
+          const achAmt = getAchievedItemAmount(item);
 
           if (achAmt > 0) {
             activeProducts.add(prod);
@@ -903,22 +895,7 @@ export default function DashboardOverview() {
 
       entry.items.forEach(item => {
         const pName = (item.product || '').trim();
-        const cat = (item.category || '').trim().toLowerCase();
-        const fStatus = (item.fileStatus || '').trim().toLowerCase();
-        const isRejected = fStatus === 'rejected' || fStatus === 'customer reject';
-
-        let amt = 0;
-        if (cat === 'loan' || cat === 'loans') {
-          amt = Number(item.disbursedAmount) || 0;
-        } else if (cat === 'insurance') {
-          amt = fStatus === 'issued' || fStatus === 'policy issued' ? (Number(item.amount) || 0) : 0;
-        } else if (cat === 'investments' || cat === 'investment' || cat === 'consultancy' || cat === 'consulting') {
-          amt = isRejected ? 0 : (Number(item.amount) || 0);
-        } else if (cat === 'forex') {
-          amt = Number(item.disbursedAmount) || 0;
-        } else {
-          amt = Number(item.disbursedAmount) || (isRejected ? 0 : Number(item.amount)) || 0;
-        }
+        const amt = getAchievedItemAmount(item);
 
         if (amt <= 0) return;
 
@@ -1179,7 +1156,7 @@ export default function DashboardOverview() {
                 return !isNaN(ed.getTime()) && ed.getMonth() === tMonth && ed.getFullYear() === tYear;
               })();
               if (matchesMonth) {
-                e.items.forEach(i => { achSum += (Number(i.disbursedAmount) || 0) });
+                e.items.forEach(i => { achSum += getAchievedItemAmount(i); });
               }
             });
             const progress = targetAmt > 0 ? (achSum / targetAmt) * 100 : (achSum > 0 ? 100 : 0);
@@ -2035,9 +2012,9 @@ export default function DashboardOverview() {
                   if (ed.getMonth() === tMonth && ed.getFullYear() === tYear) {
                     e.items.forEach(item => {
                       const pName = (item.product || '').trim();
-                      const amount = Number(item.disbursedAmount) || 0;
+                      const amount = getAchievedItemAmount(item);
 
-                      if (item.category === p.category) {
+                      if (normalizeEntryCategory(item.category, item.product) === p.category) {
                         if (pName === p.name || pName.toLowerCase().startsWith(p.name.toLowerCase())) {
                           ach += amount;
                         }

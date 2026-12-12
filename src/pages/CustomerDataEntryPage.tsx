@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
-import { useDataStore } from '@/store/useDataStore';
+import { useDataStore, normalizeEntryCategory } from '@/store/useDataStore';
 import { useAuthStore, BRANCH_ACCOUNTS, isSharjuAccount } from '@/store/useAuthStore';
 import { Button } from '@/components/base/buttons/button';
 import { IconButton } from '@/components/base/buttons/icon-button';
@@ -2008,9 +2008,17 @@ export default function CustomerDataEntryPage() {
             const cleanPan = (customerPayload.pan_number || panNumber || '').toUpperCase().trim();
             const cleanPhone = (customerPayload.phone_number || phoneNumber || '').trim();
             const cleanCustomerName = customerPayload.customer_name || formatCustomerName(customerName, true);
-            const cleanCategory = customerPayload.category || (isLoan ? 'Loan' : isForex ? 'Forex' : 'Insurance');
             const cleanProduct = customerPayload.product || product || (isLoan ? 'Personal Loan' : '');
-            const cleanChannel = customerPayload.channel_partner || channelPartner || customerPayload.salary_bank_name || salaryBankName || '';
+            const cleanCategory = normalizeEntryCategory(
+                customerPayload.category || (isLoan ? 'Loan' : isForex ? 'Forex' : 'Insurance'),
+                cleanProduct
+            );
+            const isForexEntry = cleanCategory === 'Forex';
+            const isImmediateAchievement =
+                isForexEntry || cleanCategory === 'Investments' || cleanCategory === 'Consultancy';
+            const cleanChannel = isForexEntry
+                ? (customerPayload.channel_partner || channelPartner || 'SIROI')
+                : (customerPayload.channel_partner || channelPartner || customerPayload.salary_bank_name || salaryBankName || '');
             const cleanTrackingNumber = customerPayload.tracking_number || trackingNumber || '';
             const loginAmount = Number(customerPayload.amount) || Number(amount) || 0;
 
@@ -2023,6 +2031,7 @@ export default function CustomerDataEntryPage() {
                 (customerPayload.pincode || pincode) ? `PIN: ${customerPayload.pincode || pincode}` : ''
             ].filter(Boolean).join(', ');
 
+            const defaultFileStatus = isForexEntry ? 'Sold' : 'Login';
             const entryLineItem: any = {
                 date: targetDate,
                 customerName: cleanCustomerName,
@@ -2032,21 +2041,21 @@ export default function CustomerDataEntryPage() {
                 customerAddress: fullDetailedAddress || customerPayload.address || address || '',
                 category: cleanCategory,
                 product: cleanProduct,
-                channel: cleanChannel, // Bank Name / Channel Partner
+                channel: cleanChannel, // Bank Name / Channel Partner (defaults to SIROI for Forex)
                 trackingNumber: cleanTrackingNumber,
                 amount: loginAmount, // Login Amount
-                status: 'Login',
-                fileStatus: 'Login',
+                status: defaultFileStatus,
+                fileStatus: defaultFileStatus,
                 staffName: authorName,
                 managerName: customerPayload.manager_name || managerName || '',
                 consultantName: customerPayload.consultant_name || consultantName || '',
-                repaymentBank: customerPayload.salary_bank_name || salaryBankName || '',
+                repaymentBank: isForexEntry ? '' : (customerPayload.salary_bank_name || salaryBankName || ''),
                 branchLocation: customerPayload.entry_location || entryLocation,
-                firmName: isForex ? 'FOREX' : '',
-                fileLogin: 'Branch walkin',
+                firmName: isForexEntry ? 'FOREX' : '',
+                fileLogin: isForexEntry ? 'Online' : 'Branch walkin',
                 sanctionedAmount: 0,
-                disbursedAmount: 0,
-                disbursedDate: '',
+                disbursedAmount: isImmediateAchievement ? loginAmount : 0,
+                disbursedDate: isImmediateAchievement ? targetDate : '',
                 emiDate: '', // Updated by staff on Entry Page
                 rejectionRemark: '',
                 panNumber: cleanPan,
@@ -2079,11 +2088,18 @@ export default function CustomerDataEntryPage() {
 
                 if (existingIdx >= 0) {
                     const existingItem = currentItems[existingIdx];
+                    const existingDisb = Number(existingItem.disbursedAmount) || 0;
+                    const preserveExistingStatus =
+                        existingItem.fileStatus &&
+                        !(isForexEntry && existingItem.fileStatus === 'Login' && existingDisb === 0);
                     currentItems[existingIdx] = {
                         ...entryLineItem,
                         // Preserve any updates the staff already made on the Entry page
-                        fileStatus: existingItem.fileStatus || entryLineItem.fileStatus,
-                        disbursedAmount: existingItem.disbursedAmount !== undefined ? existingItem.disbursedAmount : entryLineItem.disbursedAmount,
+                        fileStatus: preserveExistingStatus ? existingItem.fileStatus : entryLineItem.fileStatus,
+                        status: preserveExistingStatus ? (existingItem.status || existingItem.fileStatus) : entryLineItem.status,
+                        disbursedAmount: existingDisb > 0
+                            ? existingDisb
+                            : (isImmediateAchievement ? loginAmount : (existingItem.disbursedAmount !== undefined ? existingItem.disbursedAmount : entryLineItem.disbursedAmount)),
                         disbursedDate: existingItem.disbursedDate || entryLineItem.disbursedDate,
                         emiDate: existingItem.emiDate || entryLineItem.emiDate,
                         sanctionedAmount: existingItem.sanctionedAmount !== undefined ? existingItem.sanctionedAmount : entryLineItem.sanctionedAmount,
