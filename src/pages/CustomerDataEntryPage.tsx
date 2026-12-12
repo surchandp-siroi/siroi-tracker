@@ -1719,7 +1719,9 @@ export default function CustomerDataEntryPage() {
         return true;
     };
 
-    const handleNextSection = () => {
+    const handleNextSection = (e?: React.MouseEvent) => {
+        e?.preventDefault();
+        e?.stopPropagation();
         if (validateCurrentSection(activeSectionIndex)) {
             if (activeSectionIndex < sections.length - 1) {
                 setActiveSectionIndex(prev => prev + 1);
@@ -2341,6 +2343,12 @@ export default function CustomerDataEntryPage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        // Prevent premature submission (e.g. Enter key or click propagation) before the final step
+        if (activeSectionIndex < sections.length - 1) {
+            handleNextSection();
+            return;
+        }
         
         // Final validation
         if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
@@ -5188,6 +5196,7 @@ export default function CustomerDataEntryPage() {
 
                                         {activeSectionIndex < sections.length - 1 ? (
                                             <Button 
+                                                key="btn-next-section"
                                                 type="button" 
                                                 onClick={handleNextSection}
                                                 className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 text-xs font-semibold shadow-md"
@@ -5197,6 +5206,7 @@ export default function CustomerDataEntryPage() {
                                             </Button>
                                         ) : (
                                             <Button 
+                                                key="btn-submit-profile"
                                                 type="submit" 
                                                 disabled={isLoading}
                                                 className="h-11 px-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs tracking-wide shadow-lg flex items-center gap-2"

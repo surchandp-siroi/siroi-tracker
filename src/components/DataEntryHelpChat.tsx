@@ -20,6 +20,7 @@ import { supabase } from "@/lib/supabase";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Drawer, DrawerHeader } from "@/components/base/drawer/drawer";
+import { InputBase, TextField } from "@/components/base/input/input";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { SpinnerGlyph } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
@@ -37,7 +38,24 @@ import {
   type EntryLiveContext,
 } from "@/utils/entryAssistantEngine";
 import { resolveStateHeadForBranch } from "@/utils/chatbot/rbac";
+import {
+  MISSED_PROJECTION_PRODUCTS,
+  createEmptyMissedProjectionInputs,
+  formatProjectionInputDisplay,
+  normalizeProjectionInputString,
+  validateMissedProjectionTicket,
+  type MissedProjectionInputs,
+  type MissedProjectionProduct,
+} from "@/utils/chatbot/missedProjection";
 import { cx } from "@/utils/cx";
+
+const PROJECTION_PRODUCT_DOT_CLASS: Record<MissedProjectionProduct, string> = {
+  Loan: "bg-chart-1-active",
+  Insurance: "bg-chart-2-active",
+  Forex: "bg-chart-3-active",
+  Consultancy: "bg-chart-4-active",
+  Investments: "bg-chart-8-active",
+};
 
 interface DeveloperContact {
   id: "developer";
@@ -123,9 +141,20 @@ export function DataEntryHelpChat({
   const [staffName, setStaffName] = useState("");
   const [adminId, setAdminId] = useState<"sharju" | "surchand">("sharju");
   const [customNote, setCustomNote] = useState("");
+  const [missedProjInputs, setMissedProjInputs] = useState<MissedProjectionInputs>(() =>
+    createEmptyMissedProjectionInputs(),
+  );
+  const [lapseReason, setLapseReason] = useState("");
+  const [missedProjShowErrors, setMissedProjShowErrors] = useState(false);
   const [sendingTicketForId, setSendingTicketForId] = useState<string | null>(null);
   const [feedbackNotes, setFeedbackNotes] = useState<Record<string, string>>({});
   const [submittingFeedbackId, setSubmittingFeedbackId] = useState<string | null>(null);
+
+  const resetMissedProjectionForm = () => {
+    setMissedProjInputs(createEmptyMissedProjectionInputs());
+    setLapseReason("");
+    setMissedProjShowErrors(false);
+  };
 
   // Authoritative branch State Head resolved strictly from branch mapping (branch IDs cannot alter it)
   const resolvedStateHead = resolveStateHeadForBranch(liveContext.branchId || liveContext.branchName);
@@ -195,7 +224,12 @@ export function DataEntryHelpChat({
       };
 
       if (reply.route === "admin" || reply.route === "developer") {
-        setCustomNote(reply.suggestedSummary || text);
+        if (isMissedProjectionMessage(botMsg, reply.suggestedSummary || text)) {
+          setCustomNote("");
+          resetMissedProjectionForm();
+        } else {
+          setCustomNote(reply.suggestedSummary || text);
+        }
       }
 
       setMessages((prev) => [...prev, botMsg]);
@@ -241,30 +275,65 @@ export function DataEntryHelpChat({
     }
   };
 
+  const isMissedProjectionMessage = (msg: ChatEntry, noteText = "") =>
+    /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|closed|lapse)|after\s+11|past\s+11|11\s*am\s*(projection|window|cutoff))\b/i.test(
+      `${msg.questionText || ""} ${msg.suggestedTitle || ""} ${msg.suggestedSummary || ""} ${noteText}`,
+    );
+
   const openEscalationOnMessage = (msgId: string, target: "admin" | "developer") => {
+    const targetMsg = messages.find((m) => m.id === msgId);
+    const lockedToAdmin = targetMsg ? isMissedProjectionMessage(targetMsg, customNote) : false;
+    const effectiveTarget: "admin" | "developer" = lockedToAdmin ? "admin" : target;
+
     setMessages((prev) =>
       prev.map((m) =>
         m.id === msgId
           ? {
               ...m,
               escalationOpen: true,
-              escalationTarget: target,
+              escalationTarget: effectiveTarget,
             }
           : m,
       ),
     );
-    const targetMsg = messages.find((m) => m.id === msgId);
-    if (targetMsg?.suggestedSummary) {
+    if (lockedToAdmin) {
+      setCustomNote("");
+      resetMissedProjectionForm();
+    } else if (targetMsg?.suggestedSummary) {
       setCustomNote(targetMsg.suggestedSummary);
     }
   };
 
   const submitEscalation = async (msg: ChatEntry) => {
-    const target = msg.escalationTarget || "admin";
     const resolvedStaff = staffName.trim() || (staffOptions.length === 0 ? liveContext.userEmail : "");
-    const resolvedNote = customNote.trim() || msg.suggestedSummary || msg.text;
+    const rawNote = customNote.trim() || msg.suggestedSummary || msg.text;
     const isMissedProjection =
-      /projection|11\s*am|missed/i.test(`${msg.suggestedTitle || ""} ${resolvedNote}`);
+      isMissedProjectionMessage(msg, customNote) ||
+      /projection|11\s*am|missed/i.test(`${msg.suggestedTitle || ""} ${customNote}`);
+    // Missed projections are handled strictly by Admin — never routed to Developer
+    const target: "admin" | "developer" = isMissedProjection ? "admin" : (msg.escalationTarget || "admin");
+
+    let resolvedNote = rawNote;
+    let projectionPayloadExtras: Record<string, unknown> = {};
+
+    if (isMissedProjection) {
+      const validation = validateMissedProjectionTicket(missedProjInputs, lapseReason);
+      if (!validation.valid) {
+        setMissedProjShowErrors(true);
+        toast.error(validation.errorTitle || "Required fields missing", {
+          id: "missed-projection-validation-error",
+          description: validation.errorMessage,
+        });
+        return;
+      }
+      setMissedProjShowErrors(false);
+      resolvedNote = validation.formattedSummary;
+      projectionPayloadExtras = {
+        projectionBreakdown: validation.breakdown,
+        projectionTotal: validation.total,
+        lapseReason: validation.lapseReason,
+      };
+    }
 
     if (!resolvedStaff && !isMissedProjection) {
       toast.info("Select your name first", {
@@ -310,6 +379,32 @@ export function DataEntryHelpChat({
         file_url: "SUPPORT_TICKET",
       });
 
+      // Persist structured missed-projection request so Sharju & Surchand see it in their Admin Dashboard Notification Center
+      if (isMissedProjection && projectionPayloadExtras.projectionBreakdown) {
+        const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const { error: reqInsertErr } = await supabase.from("projection_requests").insert({
+          ticket_id: ticketId,
+          branch_id: resolvedStateHead.branchId,
+          branch_name: resolvedStateHead.branchName,
+          state_head_name: resolvedStateHead.stateHeadName,
+          entry_date: liveContext.entryDate || todayIso,
+          date_label: liveContext.dateLabel || todayIso,
+          requested_by_name: raisedByLabel,
+          requested_by_email: liveContext.userEmail || "",
+          recipient_admin_email: recipient.email,
+          recipient_admin_name: recipient.name,
+          projection_breakdown: projectionPayloadExtras.projectionBreakdown,
+          total_amount: Number(projectionPayloadExtras.projectionTotal) || 0,
+          lapse_reason: String(projectionPayloadExtras.lapseReason || ""),
+          status: "pending",
+          admin_read: false,
+          branch_read: false,
+        });
+        if (reqInsertErr) {
+          console.warn("[DataEntryHelpChat] Failed to persist projection_requests row:", reqInsertErr.message);
+        }
+      }
+
       let delivered = false;
       let channelsLabel = "Logged";
       try {
@@ -332,12 +427,17 @@ export function DataEntryHelpChat({
               title: msg.suggestedTitle || "Data Entry Support Request",
               summary: resolvedNote,
               diagnostics,
+              ...projectionPayloadExtras,
             },
           },
         });
         if (!error && data) {
           delivered = Boolean(data.delivered || data.whatsappDispatched || data.smsDispatched);
-          if (delivered) {
+          if (isMissedProjection) {
+        resetMissedProjectionForm();
+      }
+
+      if (delivered) {
             channelsLabel = "Sent";
           }
         }
@@ -362,6 +462,10 @@ export function DataEntryHelpChat({
             : m,
         ),
       );
+
+      if (isMissedProjection) {
+        resetMissedProjectionForm();
+      }
 
       if (delivered) {
         toast.saved(`Request ${ticketId} sent`, {
@@ -681,52 +785,61 @@ export function DataEntryHelpChat({
                     )}
 
                     {/* Inline Connect Card (Admin or Developer — auto-recommended by issue type) */}
-                    {msg.role === "assistant" && msg.escalationOpen && !msg.ticketSent && (
+                    {msg.role === "assistant" && msg.escalationOpen && !msg.ticketSent && (() => {
+                      const isMissedProjCard = isMissedProjectionMessage(msg, customNote);
+                      const missedCheck = isMissedProjCard
+                        ? validateMissedProjectionTicket(missedProjInputs, lapseReason)
+                        : null;
+                      const missingProductSet = new Set(missedCheck?.missingProducts ?? []);
+
+                      return (
                       <div className="flex flex-col gap-3 rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-caption-1-semibold text-text-primary">
-                            {msg.escalationTarget === "developer" ? (
+                            {msg.escalationTarget === "developer" && !isMissedProjCard ? (
                               <RiCodeSSlashLine className="size-4 text-status-rose-text" aria-hidden />
                             ) : (
                               <RiShieldUserLine className="size-4 text-status-yellow-text" aria-hidden />
                             )}
                             <span>
-                              {msg.escalationTarget === "developer"
+                              {msg.escalationTarget === "developer" && !isMissedProjCard
                                 ? "Connect Developer"
                                 : "Connect Admin"}
                             </span>
-                            {msg.route === msg.escalationTarget && (
+                            {(msg.route === msg.escalationTarget || isMissedProjCard) && (
                               <span className="rounded-full bg-status-lime-background px-1.5 py-0.5 text-caption-2-semibold text-status-lime-text">
                                 Recommended
                               </span>
                             )}
                           </span>
-                          <div className="inline-flex rounded-lg bg-background-secondary-default p-0.5">
-                            <button
-                              type="button"
-                              onClick={() => openEscalationOnMessage(msg.id, "admin")}
-                              className={cx(
-                                "rounded-md px-2 py-0.5 text-caption-2-semibold transition-colors cursor-pointer",
-                                msg.escalationTarget === "admin"
-                                  ? "bg-background-primary-default text-text-primary shadow-xs"
-                                  : "text-text-tertiary hover:text-text-primary",
-                              )}
-                            >
-                              Admin
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEscalationOnMessage(msg.id, "developer")}
-                              className={cx(
-                                "rounded-md px-2 py-0.5 text-caption-2-semibold transition-colors cursor-pointer",
-                                msg.escalationTarget === "developer"
-                                  ? "bg-background-primary-default text-text-primary shadow-xs"
-                                  : "text-text-tertiary hover:text-text-primary",
-                              )}
-                            >
-                              Developer
-                            </button>
-                          </div>
+                          {!isMissedProjCard && (
+                            <div className="inline-flex rounded-lg bg-background-secondary-default p-0.5">
+                              <button
+                                type="button"
+                                onClick={() => openEscalationOnMessage(msg.id, "admin")}
+                                className={cx(
+                                  "rounded-md px-2 py-0.5 text-caption-2-semibold transition-colors cursor-pointer",
+                                  msg.escalationTarget === "admin"
+                                    ? "bg-background-primary-default text-text-primary shadow-xs"
+                                    : "text-text-tertiary hover:text-text-primary",
+                                )}
+                              >
+                                Admin
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEscalationOnMessage(msg.id, "developer")}
+                                className={cx(
+                                  "rounded-md px-2 py-0.5 text-caption-2-semibold transition-colors cursor-pointer",
+                                  msg.escalationTarget === "developer"
+                                    ? "bg-background-primary-default text-text-primary shadow-xs"
+                                    : "text-text-tertiary hover:text-text-primary",
+                                )}
+                              >
+                                Developer
+                              </button>
+                            </div>
+                          )}
                         </div>
 
                         {/* Auto-attached Branch & State Head (read-only so branch IDs cannot omit/alter it) */}
@@ -765,7 +878,7 @@ export function DataEntryHelpChat({
                         )}
 
                         {/* Recipient Selector */}
-                        {msg.escalationTarget === "admin" ? (
+                        {msg.escalationTarget === "admin" || isMissedProjCard ? (
                           <div className="grid grid-cols-2 gap-2">
                             {EXPORT_APPROVERS.map((person) => {
                               const active = adminId === person.id;
@@ -814,14 +927,119 @@ export function DataEntryHelpChat({
                           </div>
                         )}
 
-                        {/* Short Issue Note */}
-                        <textarea
-                          rows={2}
-                          value={customNote}
-                          onChange={(e) => setCustomNote(e.target.value)}
-                          placeholder="Add customer name, date, or extra details..."
-                          className="w-full resize-none rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-focus-ring"
-                        />
+                        {isMissedProjCard ? (
+                          <div className="flex flex-col gap-2.5">
+                            {/* Mandatory Product-Wise Projection Amounts */}
+                            <div className="flex flex-col gap-1.5 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-caption-1-semibold text-text-primary">
+                                  Projection Figures <span className="text-text-error-primary">*</span>
+                                </span>
+                                <span className="rounded-full bg-background-primary-default px-2 py-0.5 text-caption-2-semibold tabular-nums text-text-primary border border-separator-border">
+                                  Total: ₹{(missedCheck?.total ?? 0).toLocaleString("en-IN")}
+                                </span>
+                              </div>
+                              <p className="text-caption-2-regular text-text-tertiary">
+                                Enter all 5 product amounts for Admin to update (enter 0 if none).
+                              </p>
+
+                              <div className="mt-0.5 grid grid-cols-2 gap-2">
+                                {MISSED_PROJECTION_PRODUCTS.map((product, idx) => {
+                                  const hasError =
+                                    missedProjShowErrors &&
+                                    (missingProductSet.has(product) || Boolean(missedCheck?.zeroTotal));
+                                  return (
+                                    <div
+                                      key={product}
+                                      className={cx(
+                                        "flex flex-col gap-1",
+                                        idx === MISSED_PROJECTION_PRODUCTS.length - 1 && "col-span-2",
+                                      )}
+                                    >
+                                      <span className="inline-flex items-center gap-1.5 text-caption-2-medium text-text-secondary">
+                                        <span
+                                          className={cx("size-2 rounded-full", PROJECTION_PRODUCT_DOT_CLASS[product])}
+                                          aria-hidden
+                                        />
+                                        <span>{product}</span>
+                                        <span className="text-text-error-primary">*</span>
+                                      </span>
+                                      <TextField
+                                        size="small"
+                                        value={formatProjectionInputDisplay(missedProjInputs[product])}
+                                        onChange={(val) => {
+                                          const normalized = normalizeProjectionInputString(val);
+                                          setMissedProjInputs((prev) => ({ ...prev, [product]: normalized }));
+                                        }}
+                                        isDisabled={sendingTicketForId === msg.id}
+                                        isInvalid={hasError}
+                                        aria-label={`${product} projection amount in rupees`}
+                                        className="w-full"
+                                      >
+                                        <InputBase
+                                          inputMode="numeric"
+                                          placeholder="Enter amount or 0"
+                                          leadingAddon={
+                                            <span className="ps-1 text-caption-2-semibold text-text-tertiary select-none">
+                                              ₹
+                                            </span>
+                                          }
+                                          fieldClassName={cx(
+                                            "bg-background-primary-default border",
+                                            hasError
+                                              ? "border-border-error-default"
+                                              : "border-border-button-default",
+                                          )}
+                                          className="text-end text-caption-1-medium text-text-primary tabular-nums"
+                                        />
+                                      </TextField>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {/* Mandatory Reason for Lapse */}
+                            <div className="flex flex-col gap-1">
+                              <label
+                                htmlFor={`lapse-reason-${msg.id}`}
+                                className="text-caption-1-semibold text-text-primary"
+                              >
+                                Reason for Lapse <span className="text-text-error-primary">*</span>
+                              </label>
+                              <textarea
+                                id={`lapse-reason-${msg.id}`}
+                                rows={2}
+                                required
+                                value={lapseReason}
+                                disabled={sendingTicketForId === msg.id}
+                                onChange={(e) => setLapseReason(e.target.value)}
+                                placeholder="Explain why the 11:00 AM projection window was missed..."
+                                className={cx(
+                                  "w-full resize-none rounded-xl border bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-focus-ring",
+                                  missedProjShowErrors && missedCheck?.lapseReasonInvalid
+                                    ? "border-border-error-default"
+                                    : "border-border-button-default",
+                                )}
+                              />
+                            </div>
+
+                            {missedProjShowErrors && missedCheck && !missedCheck.valid && (
+                              <p className="text-caption-2-medium text-text-error-primary" role="alert">
+                                {missedCheck.errorMessage}
+                              </p>
+                            )}
+                          </div>
+                        ) : (
+                          /* Short Issue Note (non-missed-projection tickets) */
+                          <textarea
+                            rows={2}
+                            value={customNote}
+                            onChange={(e) => setCustomNote(e.target.value)}
+                            placeholder="Add customer name, date, or extra details..."
+                            className="w-full resize-none rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-focus-ring"
+                          />
+                        )}
 
                         <div className="flex items-center justify-end gap-2">
                           <Button
@@ -850,7 +1068,7 @@ export function DataEntryHelpChat({
                                 <SpinnerGlyph size="sm" />
                                 <span>Sending...</span>
                               </span>
-                            ) : msg.escalationTarget === "developer" ? (
+                            ) : msg.escalationTarget === "developer" && !isMissedProjCard ? (
                               "Connect Developer"
                             ) : (
                               "Connect Admin"
@@ -858,7 +1076,8 @@ export function DataEntryHelpChat({
                           </Button>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Suggested Follow-Up Pills */}
                     {msg.role === "assistant" && msg.followUps && msg.followUps.length > 0 && (

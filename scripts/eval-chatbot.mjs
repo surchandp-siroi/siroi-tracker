@@ -4,6 +4,10 @@ import { resolveUserRbac, evaluateRbacForQuery, resolveStateHeadForBranch } from
 import { classifyAndGuardInput, sanitizeAssistantOutput } from "../src/utils/chatbot/guardrails.ts";
 import { ChatbotSemanticCache } from "../src/utils/chatbot/semanticCache.ts";
 import { selectFreeModelChain } from "../src/utils/chatbot/modelRouter.ts";
+import {
+  createEmptyMissedProjectionInputs,
+  validateMissedProjectionTicket,
+} from "../src/utils/chatbot/missedProjection.ts";
 
 let passed = 0;
 let failed = 0;
@@ -33,6 +37,12 @@ test("V2 Manual chunks contain zero forbidden vendor/stack/cost/admin-UI/Super-A
       `Forbidden leak found in chunk ${chunk.chunkKey}: ${chunk.content}`,
     );
   }
+  const projChunk = MANUAL_V2_CHUNKS.find((c) => c.chunkKey === "v2_s04_projection_rules");
+  assert.ok(projChunk && !/developer/i.test(projChunk.content), "Missed projection rules must route strictly to Admin, never Developer");
+  assert.ok(
+    projChunk && /Loan.*Insurance.*Forex.*Consultancy.*Investments/i.test(projChunk.content) && /Reason for Lapse/i.test(projChunk.content),
+    "Missed projection rules must document mandatory 5 product figures and Reason for Lapse",
+  );
 });
 
 test("State Head mapping resolves accurately for all 4 branches (cannot be spoofed by branch IDs)", () => {
@@ -226,6 +236,47 @@ test("Model router selects exclusively free-tier models", () => {
   const complexChain = selectFreeModelChain({ isComplexQuery: true, isConfidentialDataQuery: true });
   assert.equal(complexChain[0].id, "gemini-3.8-flash");
   assert.ok(complexChain.every((m) => m.tier === "free"), "All routed models must be free tier");
+});
+
+// 8. Mandatory Missed Projection Product Breakdown & Lapse Reason Validation
+test("Missed projection ticket enforces all 5 product figures, total > 0, and mandatory Reason for Lapse", () => {
+  const emptyRes = validateMissedProjectionTicket(createEmptyMissedProjectionInputs(), "");
+  assert.equal(emptyRes.valid, false);
+  assert.equal(emptyRes.errorCode, "missing_products");
+  assert.equal(emptyRes.missingProducts.length, 5);
+
+  const partialRes = validateMissedProjectionTicket(
+    { Loan: "500000", Insurance: "100000", Forex: "", Consultancy: "0", Investments: "0" },
+    "Power outage at branch",
+  );
+  assert.equal(partialRes.valid, false);
+  assert.equal(partialRes.errorCode, "missing_products");
+  assert.deepEqual(partialRes.missingProducts, ["Forex"]);
+
+  const zeroTotalRes = validateMissedProjectionTicket(
+    { Loan: "0", Insurance: "0", Forex: "0", Consultancy: "0", Investments: "0" },
+    "Branch internet was down until 11:15 AM",
+  );
+  assert.equal(zeroTotalRes.valid, false);
+  assert.equal(zeroTotalRes.errorCode, "zero_total");
+
+  const missingReasonRes = validateMissedProjectionTicket(
+    { Loan: "500000", Insurance: "0", Forex: "0", Consultancy: "0", Investments: "0" },
+    "   ",
+  );
+  assert.equal(missingReasonRes.valid, false);
+  assert.equal(missingReasonRes.errorCode, "missing_lapse_reason");
+
+  const validRes = validateMissedProjectionTicket(
+    { Loan: "1000000", Insurance: "250000", Forex: "50000", Consultancy: "0", Investments: "100000" },
+    "Staff was at bank branch for client login until 11:10 AM",
+  );
+  assert.equal(validRes.valid, true);
+  assert.equal(validRes.total, 1400000);
+  assert.equal(validRes.breakdown.Loan, 1000000);
+  assert.equal(validRes.breakdown.Consultancy, 0);
+  assert.ok(validRes.formattedSummary.includes("14,00,000"));
+  assert.ok(validRes.formattedSummary.includes("Reason for Lapse:"));
 });
 
 console.log(`\n=== Eval Summary: ${passed} passed, ${failed} failed ===\n`);

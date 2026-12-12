@@ -53,6 +53,7 @@ import { EntryTopRow } from '@/components/EntryTopRow';
 import { DailyProjectionModal } from '@/components/DailyProjectionModal';
 import { ConfidentialExportModal, type ExportApprover, type StaffExportOption } from '@/components/ConfidentialExportModal';
 import { DataEntryHelpChat } from '@/components/DataEntryHelpChat';
+import { ProjectionNotificationCenter } from '@/components/ProjectionNotificationCenter';
 import type { EntryLiveContext } from '@/utils/entryAssistantEngine';
 import { StaffNameResolutionDialog } from '@/components/StaffNameResolutionDialog';
 import { ColumnMappingDialog, ColumnMapping } from '@/components/ColumnMappingDialog';
@@ -815,6 +816,7 @@ export default function DataEntryTerminal() {
         return {
             branchName: activeBranchName || 'Branch',
             branchId: activeBranchId || undefined,
+            entryDate: dateStr,
             dateLabel: exportPeriodLabel,
             mode: entryMode,
             userEmail: user?.email || '',
@@ -832,6 +834,8 @@ export default function DataEntryTerminal() {
         items,
         isProjectionLodged,
         activeBranchName,
+        activeBranchId,
+        dateStr,
         exportPeriodLabel,
         entryMode,
         user?.email,
@@ -2810,6 +2814,27 @@ export default function DataEntryTerminal() {
                 showAuditLogsButton={!isMIS}
                 showDashboardButton={isSharju || isExecutive}
                 terminalSummary={terminalSummary}
+                notificationSlot={
+                    <ProjectionNotificationCenter
+                        mode={
+                            user?.email &&
+                            ['sharjuthoudam@siroiforex.com', 'surchanddsingh@siroiforex.com'].includes(
+                                user.email.toLowerCase().trim()
+                            )
+                                ? 'admin'
+                                : 'branch'
+                        }
+                        buttonSize="small"
+                        userId={user?.id}
+                        userEmail={user?.email}
+                        userDisplayName={user?.displayName}
+                        branchId={activeBranchId}
+                        onProjectionApproved={() => {
+                            fetchCache.current = {};
+                            setRefreshTrigger((p) => p + 1);
+                        }}
+                    />
+                }
                 bulkUploadSlot={
                     !isMIS ? (
                         <label

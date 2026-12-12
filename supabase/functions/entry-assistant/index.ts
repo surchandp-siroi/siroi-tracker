@@ -30,7 +30,7 @@ STRICT RULES:
 4. Strict RBAC: Never reveal data from unauthorized branches, P&L, Consultant Payouts, or Hidden Consultants unless explicitly present inside [AUTHORIZED LIVE DATA].
 5. Privacy: Never output PAN numbers, Aadhaar numbers, bank account numbers, IFSC codes, personal phone numbers, or customer personal emails.
 6. Terminology & Communication Medium: Always say "Admin" or "Developer" — NEVER say "Super Admin". NEVER mention the communication medium (never say WhatsApp, SMS, text message, or email) — simply recommend "Connect Admin" or "Connect Developer" based on the issue.
-7. Auto-Recommendation & Triage: Based on the issue, automatically recommend whether to handle it self-service ("self_service"), connect with Admin ("admin" — for missed 11 AM projections, frozen Disbursed row overrides, target questions, or leadership approvals), or connect with Developer ("developer" — for technical bugs, crashes, login/OTP failures, or missing staff/manager/bank options). Return JSON ONLY with keys:
+7. Auto-Recommendation & Triage: Based on the issue, automatically recommend whether to handle it self-service ("self_service"), connect with Admin ("admin" — ALWAYS for missed 11 AM projections, frozen Disbursed row overrides, target questions, or leadership approvals; missed projections MUST NEVER go to Developer, and remind the user to fill all 5 mandatory product projection figures — Loan, Insurance, Forex, Consultancy, Investments — plus the mandatory Reason for Lapse in the form below), or connect with Developer ("developer" — ONLY for technical bugs, crashes, login/OTP failures, or missing staff/manager/bank options). Return JSON ONLY with keys:
 {
   "answer": "concise plain-English answer (max 6 short lines, no markdown bold ** asterisks, no mention of WhatsApp or SMS)",
   "route": "self_service" | "admin" | "developer",
@@ -277,13 +277,30 @@ function buildDeterministicFallback(
       lower,
     );
 
+  const isMissedProjection =
+    /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|closed|lapse)|after\s+11|past\s+11|11\s*am\s*(projection|window|cutoff))\b/i.test(
+      lower,
+    );
+
+  // Missed projections are ALWAYS handled at Admin's end — never routed to Developer
+  if (isMissedProjection) {
+    return {
+      answer: `Branch projections can only be lodged between 06:00 AM and 11:00 AM. Since the window has closed for ${branch}, this is resolved strictly by Admin (Sharju or Surchand). Enter all 5 mandatory product projection figures (Loan, Insurance, Forex, Consultancy, Investments) and the Reason for Lapse below, then click Connect Admin.`,
+      route: "admin" as const,
+      routeReason: "Missed 11:00 AM projection cutoff — handled strictly by Admin with mandatory product figures and lapse reason.",
+      suggestedTitle: "Missed 11 AM Projection Request",
+      suggestedSummary: message,
+      followUps: ["How do I lodge a daily projection?", "How do I export the table?"],
+    };
+  }
+
   const wantsDeveloper =
     /\b(developer|dev\b|bug|glitch|crash|broken|technical|not\s+loading|not\s+working|otp\s*(fail|not|error|issue)|missing\s+(staff|manager|bank|employee)|message\s+(the\s+)?developer|contact\s+developer|report\s+(a\s+)?(technical\s+)?bug)\b/i.test(
       lower,
     );
 
   const wantsAdmin =
-    /\b(missed\s+(today'?s\s+)?projection|missed\s+11|after\s+11|past\s+11|unlock|unfreeze|frozen\s+row|edit\s+(a\s+)?disbursed|delete\s+(a\s+)?locked|sharju|surchand|ask\s+admin|message\s+admin|whatsapp\s+admin|approval)\b/i.test(
+    /\b(unlock|unfreeze|frozen\s+row|edit\s+(a\s+)?disbursed|delete\s+(a\s+)?locked|sharju|surchand|ask\s+admin|message\s+admin|connect\s+admin|whatsapp\s+admin|approval)\b/i.test(
       lower,
     );
 
@@ -299,16 +316,11 @@ function buildDeterministicFallback(
   }
 
   if (wantsAdmin) {
-    const isMissedProj = /projection|11\s*am|missed/i.test(lower);
     return {
-      answer: isMissedProj
-        ? `Branch projections can only be lodged between 06:00 AM and 11:00 AM. Since the window has closed for ${branch}, I recommend connecting with Admin below — your branch's State Head name is attached automatically so Sharju or Surchand can assist.`
-        : `Completed Disbursed rows auto-freeze to protect verified data, and operational overrides require Admin approval (Sharju or Surchand). I recommend connecting with Admin below with ${branch}'s details attached.`,
+      answer: `Completed Disbursed rows auto-freeze to protect verified data, and operational overrides require Admin approval (Sharju or Surchand). I recommend connecting with Admin below with ${branch}'s details attached.`,
       route: "admin" as const,
-      routeReason: isMissedProj
-        ? "Missed 11:00 AM projection cutoff — recommended to connect with Admin."
-        : "Operational override or post-disbursement edit — recommended to connect with Admin.",
-      suggestedTitle: isMissedProj ? "Missed 11 AM Projection Request" : "Admin Operational Request",
+      routeReason: "Operational override or post-disbursement edit — recommended to connect with Admin.",
+      suggestedTitle: "Admin Operational Request",
       suggestedSummary: message,
       followUps: ["How do I lodge a daily projection?", "How do I export the table?"],
     };
@@ -569,6 +581,11 @@ serve(async (req) => {
     }
 
     // 4. Vector Embedding + RBAC-Scoped Semantic Cache Lookup (non-volatile Manual V2 queries only)
+    const isMissedProjHardLock =
+      /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|closed|lapse)|after\s+11|past\s+11|11\s*am\s*(projection|window|cutoff))\b/i.test(
+        message,
+      );
+
     await ensureV2ChunksSeeded();
     const queryEmbedding = await embedWithFreeGemini(message);
 
@@ -577,17 +594,23 @@ serve(async (req) => {
         query_embedding: `[${queryEmbedding.join(",")}]`,
         p_role_scope: rbac.role,
         p_branch_scope: branchScope,
-        similarity_threshold: 0.92,
+        similarity_threshold: 0.94,
       });
 
-      if (cached && cached.length > 0) {
-        const hit = cached[0];
+      const hit = Array.isArray(cached) && cached.length > 0 ? cached[0] : null;
+      const hitPayload = hit?.response_payload;
+      // Never serve a cached non-admin route for missed-projection queries
+      const isValidCacheHit =
+        Boolean(hit && hitPayload) &&
+        (!isMissedProjHardLock || hitPayload?.route === "admin");
+
+      if (isValidCacheHit && hit) {
         await supabaseAdmin
           .from("rag_semantic_cache")
           .update({ hit_count: (hit.hit_count || 0) + 1 })
           .eq("id", hit.id);
 
-        const payload = hit.response_payload;
+        const payload = isMissedProjHardLock ? { ...hitPayload, route: "admin" } : hitPayload;
         const latencyMs = Date.now() - startedAt;
         const { data: trace } = await supabaseAdmin
           .from("chatbot_traces")
@@ -673,8 +696,9 @@ ${message}`;
       allowInternalSiroiEmails: false,
     });
 
-    const resolvedRoute =
-      modelRes?.parsed?.route === "admin" || modelRes?.parsed?.route === "super_admin"
+    const resolvedRoute = isMissedProjHardLock
+      ? "admin"
+      : modelRes?.parsed?.route === "admin" || modelRes?.parsed?.route === "super_admin"
         ? "admin"
         : modelRes?.parsed?.route === "developer"
           ? "developer"

@@ -502,6 +502,9 @@ serve(async (req) => {
         title,
         summary,
         diagnostics,
+        projectionBreakdown,
+        projectionTotal,
+        lapseReason,
       } = payload || {};
 
       if (!recipientEmail && !recipientPhone && (!Array.isArray(recipientPhones) || recipientPhones.length === 0)) {
@@ -543,15 +546,84 @@ serve(async (req) => {
         .map((s) => s.trim())
         .filter(Boolean);
 
+      // Hard server-side rule: missed projection requests are ALWAYS resolved by Admin (Sharju / Surchand), NEVER Developer
+      const effectiveIsMissedProjection =
+        Boolean(isMissedProjection) ||
+        /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|closed|lapse)|11\s*am\s*(projection|window|cutoff))\b/i.test(
+          `${title || ''} ${summary || ''}`,
+        );
+      const effectiveRoute = effectiveIsMissedProjection ? 'admin' : route;
+
+      // Hard server-side validation for missed projection tickets:
+      // All 5 product projection figures + Reason for Lapse are strictly mandatory.
+      const REQUIRED_PROJECTION_PRODUCTS = ['Loan', 'Insurance', 'Forex', 'Consultancy', 'Investments'] as const;
+      let validatedBreakdown: Record<string, number> | null = null;
+      let validatedTotal = 0;
+      let validatedLapseReason = '';
+      let formattedProjectionLine = '';
+
+      if (effectiveIsMissedProjection) {
+        const rawBreakdown =
+          projectionBreakdown && typeof projectionBreakdown === 'object' ? projectionBreakdown : null;
+        const missingProducts: string[] = [];
+        const cleanBreakdown: Record<string, number> = {};
+        let computedTotal = 0;
+
+        for (const prod of REQUIRED_PROJECTION_PRODUCTS) {
+          const rawVal = rawBreakdown ? rawBreakdown[prod] : undefined;
+          const numVal = typeof rawVal === 'number' ? rawVal : Number(rawVal);
+          if (rawVal === undefined || rawVal === null || rawVal === '' || !Number.isFinite(numVal) || numVal < 0) {
+            missingProducts.push(prod);
+          } else {
+            cleanBreakdown[prod] = Math.floor(numVal);
+            computedTotal += cleanBreakdown[prod];
+          }
+        }
+
+        validatedLapseReason = String(lapseReason || '').trim();
+        if (missingProducts.length > 0 || computedTotal <= 0 || validatedLapseReason.length < 5) {
+          return new Response(
+            JSON.stringify({
+              error:
+                'Missed projection tickets require all 5 product projection numbers (Loan, Insurance, Forex, Consultancy, Investments with total > ₹0) and a Reason for Lapse (min 5 characters).',
+              missingProducts,
+              total: computedTotal,
+              lapseReasonProvided: validatedLapseReason.length >= 5,
+            }),
+            {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            },
+          );
+        }
+
+        validatedBreakdown = cleanBreakdown;
+        validatedTotal = Number.isFinite(Number(projectionTotal)) && Number(projectionTotal) > 0
+          ? Math.floor(Number(projectionTotal))
+          : computedTotal;
+        formattedProjectionLine = REQUIRED_PROJECTION_PRODUCTS.map(
+          (p) => `${p}: ₹${cleanBreakdown[p].toLocaleString('en-IN')}`,
+        ).join(', ');
+      }
+      const lowerRecEmail = String(recipientEmail || '').toLowerCase();
+      const effectiveRecipientEmail =
+        effectiveIsMissedProjection && !ADMIN_WA_MAP[lowerRecEmail]
+          ? 'sharjuthoudam@siroiforex.com'
+          : recipientEmail;
+      const effectiveRecipientName =
+        effectiveIsMissedProjection && !ADMIN_WA_MAP[lowerRecEmail]
+          ? 'Sharju Thoudam'
+          : recipientName;
+
       const targetWhatsApps: string[] =
-        route === 'developer'
+        effectiveRoute === 'developer'
           ? developerWhatsApp
-          : (ADMIN_WA_MAP[String(recipientEmail || '').toLowerCase()] ||
+          : (ADMIN_WA_MAP[String(effectiveRecipientEmail || '').toLowerCase()] ||
               (Array.isArray(recipientPhones) && recipientPhones.length > 0
                 ? recipientPhones
                 : recipientPhone
                   ? [recipientPhone]
-                  : []));
+                  : ADMIN_WA_MAP['sharjuthoudam@siroiforex.com']));
 
       const tasks: Promise<any>[] = [];
       const waStatuses: Array<{ provider: string; ok: boolean; status: number; errorCode?: number | string }> = [];
@@ -561,18 +633,18 @@ serve(async (req) => {
         dateStyle: 'medium',
         timeStyle: 'short',
       });
-      const teamLabel = route === 'developer' ? 'Developer' : 'Admin';
+      const teamLabel = effectiveRoute === 'developer' ? 'Developer' : 'Admin';
 
       // 1. Dispatch WhatsApp (same Meta Cloud API Business number as login OTPs)
       //    AND SMS via the exact login OTP Android SMS Gateway (+918822337819) so delivery works 24/7
       //    even when Meta's 24-hour WhatsApp customer-service window is closed.
       if (targetWhatsApps.length > 0) {
-        const waBody = isMissedProjection
-          ? `⚠️ *Siroi Missed Projection Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head / Branch Head:* ${authoritativeStateHead}\n*Date:* ${dateLabel || 'Today'}\n*Requested via:* ${staffName || authoritativeBranch + ' Terminal'}\n*Details:* ${summary || 'Missed 11:00 AM projection cutoff'}\n*Time (IST):* ${createdAtIst}`
+        const waBody = effectiveIsMissedProjection
+          ? `⚠️ *Siroi Missed Projection Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head / Branch Head:* ${authoritativeStateHead}\n*Date:* ${dateLabel || 'Today'}\n*Requested via:* ${staffName || authoritativeBranch + ' Terminal'}\n*Total Projection:* ₹${validatedTotal.toLocaleString('en-IN')}\n*Product Breakdown:*\n${REQUIRED_PROJECTION_PRODUCTS.map((p) => `• ${p}: ₹${(validatedBreakdown?.[p] ?? 0).toLocaleString('en-IN')}`).join('\n')}\n*Reason for Lapse:* ${validatedLapseReason}\n*Time (IST):* ${createdAtIst}`
           : `📩 *Siroi ${teamLabel} Support Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head:* ${authoritativeStateHead}\n*Raised By:* ${staffName || 'Branch Staff'}\n*Subject:* ${title || 'Data Entry Request'}\n*Message:* ${summary || ''}\n*Time (IST):* ${createdAtIst}`;
 
-        const smsBody = isMissedProjection
-          ? `Siroi Missed Projection (${ticketId || 'SUPPORT'}): ${authoritativeBranch} | State Head: ${authoritativeStateHead} | Date: ${dateLabel || 'Today'} | ${String(summary || 'Missed 11:00 AM cutoff').slice(0, 160)}`
+        const smsBody = effectiveIsMissedProjection
+          ? `Siroi Missed Projection (${ticketId || 'SUPPORT'}): ${authoritativeBranch} (${authoritativeStateHead}) | Total: Rs ${validatedTotal.toLocaleString('en-IN')} (${formattedProjectionLine}) | Lapse: ${validatedLapseReason}`.slice(0, 320)
           : `Siroi ${teamLabel} Support (${ticketId || 'SUPPORT'}): ${authoritativeBranch} (State Head: ${authoritativeStateHead}) | By: ${staffName || 'Staff'} | ${String(summary || title || 'Data Entry Request').slice(0, 180)}`;
 
         // Exact Meta WhatsApp Business config matching textbee-sms (login OTP sender)
@@ -600,15 +672,19 @@ serve(async (req) => {
         };
 
         // Pre-wired permanent Meta WhatsApp Utility templates (delivers 24/7 outside 24h window once approved in Meta WhatsApp Manager)
-        const templateName = isMissedProjection
+        const templateName = effectiveIsMissedProjection
           ? 'siroi_daily_projection_alert'
           : 'siroi_support_ticket_alert';
-        const templateParams = isMissedProjection
+        const templateParams = effectiveIsMissedProjection
           ? [
               cleanTplParam(dateLabel || createdAtIst, 'Today', 80),
               cleanTplParam(`${authoritativeBranch} (${authoritativeStateHead})`, authoritativeBranch, 160),
               cleanTplParam(staffName || `${authoritativeBranch} Terminal`, 'Branch Terminal', 80),
-              cleanTplParam(summary || 'Missed 11:00 AM projection cutoff', 'Missed 11:00 AM cutoff', 240),
+              cleanTplParam(
+                `Total ₹${validatedTotal.toLocaleString('en-IN')} (${formattedProjectionLine}) | Lapse: ${validatedLapseReason}`,
+                'Missed 11:00 AM cutoff',
+                360,
+              ),
             ]
           : [
               cleanTplParam(`${ticketId || 'SUPPORT'} · ${teamLabel}`, teamLabel, 80),
@@ -749,19 +825,32 @@ serve(async (req) => {
       }
 
       // 2. Dispatch Email via Resend
-      if (RESEND_API_KEY && recipientEmail) {
+      const escapeHtml = (str: unknown) =>
+        String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      if (RESEND_API_KEY && effectiveRecipientEmail) {
         const diagHtml = diagnostics
-          ? `<br><strong>Live Diagnostics:</strong><br>${String(diagnostics).replace(/\n/g, '<br>')}`
+          ? `<br><strong>Live Diagnostics:</strong><br>${escapeHtml(diagnostics).replace(/\n/g, '<br>')}`
           : '';
+        const projectionHtml =
+          effectiveIsMissedProjection && validatedBreakdown
+            ? `<br><strong>Requested Projection Update (Total: ₹${validatedTotal.toLocaleString('en-IN')}):</strong><br>${REQUIRED_PROJECTION_PRODUCTS.map(
+                (p) => `• ${p}: ₹${(validatedBreakdown?.[p] ?? 0).toLocaleString('en-IN')}`,
+              ).join('<br>')}<br><strong>Reason for Lapse:</strong> ${escapeHtml(validatedLapseReason)}<br>`
+            : '';
         const detailsHtml = `
           A Data Entry support request has been routed to <strong>${teamLabel}</strong>.<br><br>
-          <strong>Ticket ID:</strong> ${ticketId || 'SR-SUPPORT'}<br>
-          <strong>Branch:</strong> ${authoritativeBranch}<br>
-          <strong>State Head / Branch Head:</strong> ${authoritativeStateHead}<br>
-          <strong>Raised By:</strong> ${staffName || 'Branch Staff'} (${accountEmail || 'Portal User'})<br>
-          <strong>Date / Period:</strong> ${dateLabel || 'N/A'}<br>
-          <strong>Subject:</strong> ${title || 'Data Entry Support'}<br>
-          <strong>Message:</strong> ${summary || ''}<br>
+          <strong>Ticket ID:</strong> ${escapeHtml(ticketId || 'SR-SUPPORT')}<br>
+          <strong>Branch:</strong> ${escapeHtml(authoritativeBranch)}<br>
+          <strong>State Head / Branch Head:</strong> ${escapeHtml(authoritativeStateHead)}<br>
+          <strong>Raised By:</strong> ${escapeHtml(staffName || 'Branch Staff')} (${escapeHtml(accountEmail || 'Portal User')})<br>
+          <strong>Date / Period:</strong> ${escapeHtml(dateLabel || 'N/A')}<br>
+          <strong>Subject:</strong> ${escapeHtml(title || 'Data Entry Support')}<br>
+          ${projectionHtml || `<strong>Message:</strong> ${escapeHtml(summary || '')}<br>`}
           <strong>Submitted (IST):</strong> ${createdAtIst}
           ${diagHtml}
         `;
@@ -775,10 +864,10 @@ serve(async (req) => {
             },
             body: JSON.stringify({
               from: 'Siroi Support Assistant <ithelp@siroiforex.com>',
-              to: [recipientEmail],
+              to: [effectiveRecipientEmail],
               subject: `[${ticketId || 'SUPPORT'} · ${teamLabel}] ${title || 'Data Entry Request'} — ${authoritativeBranch} (${authoritativeStateHead})`,
               html: generateEmailHtml(
-                recipientName || '',
+                effectiveRecipientName || '',
                 detailsHtml,
                 ticketId || 'SUPPORT',
                 teamLabel,
@@ -790,11 +879,11 @@ serve(async (req) => {
 
       // 3. Dispatch FCM Push Notification
       const FIREBASE_SERVICE_ACCOUNT_BASE64 = Deno.env.get('FIREBASE_SERVICE_ACCOUNT_BASE64');
-      if (FIREBASE_SERVICE_ACCOUNT_BASE64 && recipientEmail) {
+      if (FIREBASE_SERVICE_ACCOUNT_BASE64 && effectiveRecipientEmail) {
         const { data: tokensData } = await supabase
           .from('user_push_tokens')
           .select('token, email')
-          .ilike('email', recipientEmail);
+          .ilike('email', effectiveRecipientEmail);
 
         if (tokensData && tokensData.length > 0) {
           const serviceAccount = JSON.parse(atob(FIREBASE_SERVICE_ACCOUNT_BASE64));
@@ -819,7 +908,9 @@ serve(async (req) => {
                     token: t.token,
                     notification: {
                       title: `[${teamLabel}] ${authoritativeBranch} (${authoritativeStateHead})`,
-                      body: `${staffName || 'Staff'}: ${String(summary || title || 'Help Needed').slice(0, 120)}`,
+                      body: effectiveIsMissedProjection
+                        ? `Missed Projection · Total ₹${validatedTotal.toLocaleString('en-IN')} | Lapse: ${validatedLapseReason.slice(0, 90)}`
+                        : `${staffName || 'Staff'}: ${String(summary || title || 'Help Needed').slice(0, 120)}`,
                     },
                     data: { action: 'support_escalation', ticketId: ticketId || '' },
                   },
@@ -845,6 +936,132 @@ serve(async (req) => {
           smsDispatched,
           whatsappStatuses: waStatuses,
           smsStatuses,
+        }),
+        {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        },
+      );
+    } else if (action === 'projection_request_decision') {
+      const {
+        ticketId,
+        decision,
+        branchName,
+        stateHeadName,
+        stateHeadEmail,
+        dateLabel,
+        requestedByName,
+        requestedByEmail,
+        approverName,
+        projectionBreakdown,
+        totalAmount,
+      } = payload || {};
+
+      const isApproved = String(decision || '').toLowerCase() === 'approved';
+      const statusTitle = isApproved ? 'Approved' : 'Rejected';
+      const PRODUCTS = ['Loan', 'Insurance', 'Forex', 'Consultancy', 'Investments'] as const;
+      const breakdown = projectionBreakdown && typeof projectionBreakdown === 'object' ? projectionBreakdown : {};
+      const safeTotal = Number(totalAmount) || 0;
+
+      const escapeHtml = (str: unknown) =>
+        String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+
+      const recipientEmails = Array.from(
+        new Set(
+          [requestedByEmail, stateHeadEmail]
+            .map((e) => String(e || '').trim().toLowerCase())
+            .filter((e) => e.includes('@')),
+        ),
+      );
+
+      const tasks: Promise<any>[] = [];
+
+      if (RESEND_API_KEY && recipientEmails.length > 0) {
+        const breakdownHtml = PRODUCTS.map(
+          (p) => `• ${p}: ₹${Math.round(Number(breakdown[p]) || 0).toLocaleString('en-IN')}`,
+        ).join('<br>');
+
+        const detailsHtml = isApproved
+          ? `Your missed projection request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'Today')}) has been <strong>APPROVED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong> and automatically logged in the Data Entry Terminal.<br><br><strong>Approved Projection Breakdown:</strong><br>${breakdownHtml}<br><br><strong>Total Projection:</strong> ₹${Math.round(safeTotal).toLocaleString('en-IN')}`
+          : `Your missed projection request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'Today')}) was <strong>REJECTED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong>.<br><br>Please contact Admin if you need further clarification.`;
+
+        tasks.push(
+          fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${RESEND_API_KEY}`,
+            },
+            body: JSON.stringify({
+              from: 'Siroi Support Assistant <ithelp@siroiforex.com>',
+              to: recipientEmails,
+              subject: `[${ticketId || 'PROJECTION'}] Missed Projection ${statusTitle} — ${branchName || 'Branch'}`,
+              html: generateEmailHtml(
+                requestedByName || stateHeadName || branchName || 'Team',
+                detailsHtml,
+                `₹${Math.round(safeTotal).toLocaleString('en-IN')}`,
+                `Projection ${statusTitle}`,
+              ),
+            }),
+          }),
+        );
+      }
+
+      const FIREBASE_SERVICE_ACCOUNT_BASE64 = Deno.env.get('FIREBASE_SERVICE_ACCOUNT_BASE64');
+      if (FIREBASE_SERVICE_ACCOUNT_BASE64 && recipientEmails.length > 0) {
+        const { data: tokensData } = await supabase
+          .from('user_push_tokens')
+          .select('token, email');
+
+        const matchingTokens = (tokensData || []).filter((t: any) =>
+          recipientEmails.includes(String(t.email || '').trim().toLowerCase()),
+        );
+
+        if (matchingTokens.length > 0) {
+          const serviceAccount = JSON.parse(atob(FIREBASE_SERVICE_ACCOUNT_BASE64));
+          const client = new JWT({
+            email: serviceAccount.client_email,
+            key: serviceAccount.private_key,
+            scopes: ['https://www.googleapis.com/auth/firebase.messaging'],
+          });
+          const accessToken = await client.getAccessToken();
+          const fcmUrl = `https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`;
+
+          for (const t of matchingTokens) {
+            tasks.push(
+              fetch(fcmUrl, {
+                method: 'POST',
+                headers: {
+                  'Authorization': `Bearer ${accessToken?.token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  message: {
+                    token: t.token,
+                    notification: {
+                      title: `Projection ${statusTitle} · ${branchName || 'Branch'}`,
+                      body: isApproved
+                        ? `${approverName || 'Admin'} approved ₹${Math.round(safeTotal).toLocaleString('en-IN')} (${dateLabel || 'Today'}).`
+                        : `${approverName || 'Admin'} rejected projection request ${ticketId || ''}.`,
+                    },
+                    data: { action: 'projection_request_decision', decision: statusTitle.toLowerCase(), ticketId: ticketId || '' },
+                  },
+                }),
+              }),
+            );
+          }
+        }
+      }
+
+      await Promise.allSettled(tasks);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          message: `Projection ${statusTitle.toLowerCase()} notification dispatched.`,
         }),
         {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },

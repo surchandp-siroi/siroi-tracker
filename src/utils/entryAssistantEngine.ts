@@ -19,6 +19,7 @@ export type AssistantRoute = "self_service" | "admin" | "developer";
 export interface EntryLiveContext {
   branchName: string;
   branchId?: string;
+  entryDate?: string;
   dateLabel: string;
   mode: "daily" | "monthly";
   userEmail: string;
@@ -89,6 +90,21 @@ function detectEscalationRoute(
 ): { route: AssistantRoute; routeReason: string; title: string } {
   const lower = query.toLowerCase();
 
+  // Missed projections are ALWAYS resolved strictly at Admin's end — never routed to Developer
+  const isMissedProjectionQuery =
+    /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|locked|closed|lapse)|after\s+11|past\s+11|11\s*am\s*(projection|window|cutoff))\b/i.test(
+      lower,
+    ) ||
+    (topChunkKey === "v2_s04_projection_rules" && ctx.projectionStatus === "missed");
+
+  if (isMissedProjectionQuery) {
+    return {
+      route: "admin",
+      routeReason: "Missed projection request — handled strictly by Admin (Sharju / Surchand) with the branch State Head name attached automatically.",
+      title: "Missed Daily Projection Request",
+    };
+  }
+
   const isDevIssue =
     /\b(bug|crash|blank|otp|login\s+fail|network\s+error|database\s+error|glitch|broken|missing\s+staff|missing\s+manager|staff\s+not\s+showing|missing\s+bank|add\s+bank|developer|it\s+support|tomas)\b/i.test(
       lower,
@@ -102,19 +118,15 @@ function detectEscalationRoute(
   }
 
   const isAdminIssue =
-    /\b(missed\s+(11|projection)|after\s+11|11\s*am|override|reopen|unlock\s+(row|entry|frozen)|frozen\s+row|wrong\s+target|change\s+target|monthly\s+target|duplicate|admin|sharju|surchand|consultant\s+payout|hidden\s+consultant)\b/i.test(
+    /\b(override|reopen|unlock\s+(row|entry|frozen)|frozen\s+row|wrong\s+target|change\s+target|monthly\s+target|duplicate|admin|sharju|surchand|consultant\s+payout|hidden\s+consultant)\b/i.test(
       lower,
-    ) ||
-    (topChunkKey === "v2_s04_projection_rules" && ctx.projectionStatus === "missed");
+    );
 
   if (isAdminIssue) {
-    const isMissedProj = /\b(missed|11|projection|window|after\s+11)\b/i.test(lower) || topChunkKey === "v2_s04_projection_rules";
     return {
       route: "admin",
-      routeReason: isMissedProj
-        ? "Missed projection request — recommended to connect with Admin (or Developer) with the branch State Head name attached automatically."
-        : "Operational override, row unlock, target, or leadership query requires Admin (Sharju / Surchand).",
-      title: isMissedProj ? "Missed Daily Projection Request" : "Admin Operational Request",
+      routeReason: "Operational override, row unlock, target, or leadership query requires Admin (Sharju / Surchand).",
+      title: "Admin Operational Request",
     };
   }
 

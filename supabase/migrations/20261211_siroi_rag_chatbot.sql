@@ -126,11 +126,12 @@ as $$
 $$;
 
 -- 6. Vector Similarity RPC: Match RBAC-Isolated Semantic Cache
+-- NOTE: Qualify parameter as match_semantic_cache.query_embedding so it is NEVER shadowed by column sc.query_embedding!
 create or replace function public.match_semantic_cache(
   query_embedding vector(768),
   p_role_scope text,
   p_branch_scope text,
-  similarity_threshold double precision default 0.92
+  similarity_threshold double precision default 0.94
 )
 returns table (
   id uuid,
@@ -145,14 +146,14 @@ as $$
     sc.id,
     sc.response_payload,
     sc.model_used,
-    1 - (sc.query_embedding <=> query_embedding) as similarity
+    1 - (sc.query_embedding <=> match_semantic_cache.query_embedding) as similarity
   from public.rag_semantic_cache sc
   where sc.manual_version = 'v2'
     and sc.role_scope = p_role_scope
     and sc.branch_scope = p_branch_scope
     and sc.expires_at > now()
-    and 1 - (sc.query_embedding <=> query_embedding) >= similarity_threshold
-  order by sc.query_embedding <=> query_embedding
+    and 1 - (sc.query_embedding <=> match_semantic_cache.query_embedding) >= similarity_threshold
+  order by sc.query_embedding <=> match_semantic_cache.query_embedding
   limit 1;
 $$;
 

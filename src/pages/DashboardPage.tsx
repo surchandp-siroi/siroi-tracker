@@ -5,6 +5,7 @@ import { Button as BuiButton } from '@/components/base/buttons/button';
 import { IconButton } from '@/components/base/buttons/icon-button';
 import { Tooltip, TooltipTrigger } from '@/components/base/tooltip/tooltip';
 import { BranchTargetsModal, type BranchTargetRowMeta } from '@/components/BranchTargetsModal';
+import { ProjectionNotificationCenter } from '@/components/ProjectionNotificationCenter';
 import { useNavigate } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle, Input } from '@/components/ui';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, AreaChart, Area } from 'recharts';
@@ -1041,6 +1042,23 @@ export default function DashboardOverview() {
           </p>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto">
+          {canSetBranchTargets && !isManager && (
+            <ProjectionNotificationCenter
+              mode="admin"
+              userId={user?.id}
+              userEmail={user?.email}
+              userDisplayName={user?.displayName}
+            />
+          )}
+          {isManager && (
+            <ProjectionNotificationCenter
+              mode="branch"
+              userId={user?.id}
+              userEmail={user?.email}
+              userDisplayName={user?.displayName}
+              branchId={managerBranchId}
+            />
+          )}
           {(isSharju || isExecutive) && (
             <>
               <BuiButton

@@ -41,6 +41,7 @@ interface EntryTopRowProps {
     showAuditLogsButton?: boolean;
     showDashboardButton?: boolean;
     terminalSummary: TerminalDailySummary;
+    notificationSlot?: ReactNode;
     bulkUploadSlot?: ReactNode;
     onOpenHelpChat?: () => void;
     onOpenAuditLogs: () => void;
@@ -218,6 +219,7 @@ export function EntryTopRow({
     showAuditLogsButton = true,
     showDashboardButton = false,
     terminalSummary,
+    notificationSlot,
     bulkUploadSlot,
     onOpenHelpChat,
     onOpenAuditLogs,
@@ -333,8 +335,10 @@ export function EntryTopRow({
 
     return (
         <header className="mb-3 flex shrink-0 flex-col gap-2">
-            {/* Slim Top Utility Actions (Ask Help + Dark/Light toggle; admin actions hidden for branch MIS) */}
+            {/* Slim Top Utility Actions (Notifications + Ask Help + Dark/Light toggle; admin actions hidden for branch MIS) */}
             <div className="flex flex-wrap items-center justify-end gap-2">
+                {notificationSlot}
+
                 {onOpenHelpChat && (
                     <BuiButton
                         variant="secondary"
