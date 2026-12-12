@@ -3,63 +3,65 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useDataStore } from '@/store/useDataStore';
 import { useAuthStore, BRANCH_ACCOUNTS, isSharjuAccount } from '@/store/useAuthStore';
-import { Button, Input } from '@/components/ui';
+import { Button } from '@/components/base/buttons/button';
+import { IconButton } from '@/components/base/buttons/icon-button';
+import { Chip } from '@/components/base/badges/chip';
+import { Checkbox } from '@/components/base/checkbox/checkbox';
+import { SegmentedControl, SegmentedControlItem } from '@/components/base/segmented-control/segmented-control';
+import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/base/modal/modal';
+import { ProgressBar } from '@/components/base/progress/progress';
+import { SpinnerGlyph } from '@/components/base/spinner/spinner';
+import { ThemeToggle } from '@/components/application/theme/theme-toggle';
 import { DatePicker } from '@/components/ui/date-picker';
-import { 
-    ArrowLeft, 
-    CheckCircle2, 
-    AlertTriangle, 
-    Search, 
-    Loader2, 
-    ChevronDown, 
-    ChevronRight, 
-    ChevronLeft, 
-    User, 
-    Users, 
-    Briefcase, 
-    Home, 
-    Landmark, 
-    Check, 
-    FileText, 
-    ShieldCheck, 
-    MapPin, 
-    CreditCard, 
-    ArrowRight,
-    Calculator,
-    Plus,
-    Trash2,
-    TrendingUp,
-    Percent,
-    Wallet,
-    Info,
-    RefreshCw,
-    ArrowUpRight,
-    Upload,
-    Eye,
-    FileCheck,
-    AlertCircle,
-    Sparkles,
-    UploadCloud,
-    FileSpreadsheet,
-    Paperclip,
-    Save,
-    Fingerprint,
-    Building2,
-    FileUp,
-    UserCheck,
-    FileDown,
-    Printer
-} from 'lucide-react';
+import { cx } from '@/utils/cx';
+import {
+    BankSelect,
+    BoardSelect,
+    Field,
+    FormInput,
+    FormTextarea,
+    SectionHeading,
+} from '@/components/customer-entry/CustomerEntryPrimitives';
+import type { BoardSelectOption } from '@/components/customer-entry/CustomerEntryPrimitives';
+import {
+    RiAddLine,
+    RiAlertLine,
+    RiArrowLeftLine,
+    RiArrowLeftSLine,
+    RiArrowRightLine,
+    RiArrowRightSLine,
+    RiBankCardLine,
+    RiBankLine,
+    RiBriefcaseLine,
+    RiCalculatorLine,
+    RiCheckLine,
+    RiCheckboxCircleLine,
+    RiDeleteBin6Line,
+    RiErrorWarningLine,
+    RiEyeLine,
+    RiFileList3Line,
+    RiFileTextLine,
+    RiFingerprintLine,
+    RiGroupLine,
+    RiHome4Line,
+    RiMapPin2Fill,
+    RiPrinterLine,
+    RiShieldCheckFill,
+    RiShieldCheckLine,
+    RiUpload2Line,
+    RiUser3Line,
+    RiUserFollowLine,
+    RiWallet3Line,
+} from '@remixicon/react';
 import { exportCustomerDocx, exportCustomerPdf, CustomerExportData } from '@/utils/exportCustomerDoc';
-import { LiquidGlassCard } from '@/components/ui/liquid-glass';
 import { NumericFormat } from 'react-number-format';
 import { formatCustomerName, mapCustomerTypeToCategory } from '@/utils/formatCustomerName';
-import { 
-    scanIdentityDocument, 
-    ScannedIdData, 
-    DeviationItem, 
-    compareNames, 
-    compareDates, 
+import {
+    scanIdentityDocument,
+    ScannedIdData,
+    DeviationItem,
+    compareNames,
+    compareDates,
     formatDisplayDate,
     scanSalarySlip,
     ScannedSalaryData
@@ -212,16 +214,16 @@ export default function CustomerDataEntryPage() {
     // Resolve user's designated branch based on login profile / accounts
     const userBranchAccount = currentUser?.email ? BRANCH_ACCOUNTS[currentUser.email.toLowerCase().trim()] : null;
     const userBranchId = currentUser?.branchId || userBranchAccount?.branchId;
-    const userBranchName = userBranchAccount?.branchName || 
-                           (userBranchId ? (branches.find(b => b.id === userBranchId)?.name) : null) || 
-                           currentUser?.latestLocation;
+    const userBranchName = userBranchAccount?.branchName ||
+        (userBranchId ? (branches.find(b => b.id === userBranchId)?.name) : null) ||
+        currentUser?.latestLocation;
 
     const initialLocationSetRef = useRef(false);
-    
+
     const [step, setStep] = useState<1 | 2>(1);
     const [activeSectionIndex, setActiveSectionIndex] = useState(0);
     const [isLocationDropdownOpen, setIsLocationDropdownOpen] = useState(false);
-    
+
     // Core Form State
     const [panNumber, setPanNumber] = useState('');
     const [customerName, setCustomerName] = useState('');
@@ -254,14 +256,21 @@ export default function CustomerDataEntryPage() {
     const employeeDropdownRef = useRef<HTMLDivElement>(null);
     const employeeFetchSeqRef = useRef<number>(0);
 
-    // Consolidated Channel Partner banks & lenders
+    // Consolidated Channel Partner banks & lenders (case-insensitive deduplicated)
     const availableChannelPartners = useMemo(() => {
-        const set = new Set<string>();
-        CHANNEL_PARTNER_OPTIONS.forEach(c => set.add(c));
-        channels.forEach(c => {
-            if (c.name) set.add(c.name.trim());
-        });
-        return Array.from(set).sort((a, b) => a.localeCompare(b));
+        const map = new Map<string, string>();
+        const addClean = (raw?: string | null) => {
+            const clean = (raw || '').trim();
+            if (!clean) return;
+            const key = clean.toLowerCase();
+            const existing = map.get(key);
+            if (!existing || (existing === existing.toUpperCase() && clean !== clean.toUpperCase())) {
+                map.set(key, clean);
+            }
+        };
+        CHANNEL_PARTNER_OPTIONS.forEach(addClean);
+        channels.forEach(c => addClean(c.name));
+        return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
     }, [channels]);
 
     // Normalizes branch name strings for strict branch-specific filtering
@@ -583,7 +592,7 @@ export default function CustomerDataEntryPage() {
     // Comprehensive Retail Loan Eligibility Calculation Engine
     const eligibilityResults = useMemo(() => {
         const salary = Number(monthlySalary) || 0;
-        
+
         let incomeBand = 0;
         if (salary >= 80000) incomeBand = 4;
         else if (salary >= 50000) incomeBand = 3;
@@ -591,15 +600,15 @@ export default function CustomerDataEntryPage() {
         else if (salary >= 20000) incomeBand = 1;
         else incomeBand = 0;
 
-        const effectiveOwnsHome = customOwnsHome !== null 
-            ? customOwnsHome 
+        const effectiveOwnsHome = customOwnsHome !== null
+            ? customOwnsHome
             : (residenceType === 'Owned' || residenceType === 'Parental');
 
         const ownsChar = effectiveOwnsHome ? 'Y' : 'N';
         const mortChar = hasBureauHlLap ? 'Y' : 'N';
         const profileKey = `${employerCategory}${ownsChar}${mortChar}${incomeBand}`;
         const matrixFoir = FOIR_MATRIX[profileKey] ?? 0.60;
-        const foirPercent = manualFoirPercent !== '' 
+        const foirPercent = manualFoirPercent !== ''
             ? Math.max(0.01, Math.min(1.0, (parseFloat(manualFoirPercent) || 0) / 100))
             : matrixFoir;
 
@@ -677,24 +686,24 @@ export default function CustomerDataEntryPage() {
     const sections = useMemo(() => {
         if (isLoan) {
             return [
-                { id: 'loan_req', title: 'Loan & Requirements', shortTitle: 'Loan Req', icon: Landmark },
-                { id: 'family', title: 'Personal & Family', shortTitle: 'Family', icon: Users },
-                { id: 'employment', title: 'Work & Office', shortTitle: 'Employment', icon: Briefcase },
-                { id: 'residential', title: 'Addresses & Stay', shortTitle: 'Addresses', icon: Home },
-                { id: 'banking_refs', title: 'Banking Details', shortTitle: 'Banking', icon: ShieldCheck },
-                { id: 'eligibility', title: 'Eligibility', shortTitle: 'Eligibility', icon: Calculator },
+                { id: 'loan_req', title: 'Loan & Requirements', shortTitle: 'Loan', icon: RiBankLine },
+                { id: 'family', title: 'Personal & Family', shortTitle: 'Personal', icon: RiGroupLine },
+                { id: 'employment', title: 'Work & Office', shortTitle: 'Work', icon: RiBriefcaseLine },
+                { id: 'residential', title: 'Addresses', shortTitle: 'Address', icon: RiHome4Line },
+                { id: 'banking_refs', title: 'Banking & References', shortTitle: 'Banking', icon: RiShieldCheckLine },
+                { id: 'eligibility', title: 'Eligibility', shortTitle: 'Eligibility', icon: RiCalculatorLine },
             ];
         }
         if (isForex) {
             return [
-                { id: 'forex_primary', title: 'Profile & Requirements', shortTitle: 'Profile', icon: User },
-                { id: 'forex_address_staff', title: 'Address & Staff Entry', shortTitle: 'Address & Staff', icon: Home },
+                { id: 'forex_primary', title: 'Profile & Requirements', shortTitle: 'Profile', icon: RiUser3Line },
+                { id: 'forex_address_staff', title: 'Address & Staff', shortTitle: 'Address', icon: RiHome4Line },
             ];
         }
         return [
-            { id: 'std_primary', title: 'Profile & Requirements', shortTitle: 'Profile', icon: User },
-            { id: 'std_address', title: 'Residential Address', shortTitle: 'Address', icon: Home },
-            { id: 'std_income', title: 'Income & Author', shortTitle: 'Income', icon: Briefcase },
+            { id: 'std_primary', title: 'Profile & Requirements', shortTitle: 'Profile', icon: RiUser3Line },
+            { id: 'std_address', title: 'Residential Address', shortTitle: 'Address', icon: RiHome4Line },
+            { id: 'std_income', title: 'Income & Author', shortTitle: 'Income', icon: RiBriefcaseLine },
         ];
     }, [isLoan, isForex]);
 
@@ -726,7 +735,7 @@ export default function CustomerDataEntryPage() {
             if (entryLocation === 'HO' || entryLocation === 'Guwahati') {
                 searchBranches = ['Guwahati', 'Guwahati (HO)'];
             }
-            
+
             const { data, error } = await supabase
                 .from('org_nodes')
                 .select('name')
@@ -734,7 +743,7 @@ export default function CustomerDataEntryPage() {
 
             // Ignore stale responses if entryLocation changed before this query completed
             if (isCancelled || reqId !== employeeFetchSeqRef.current) return;
-                
+
             if (!error && data && data.length > 0) {
                 setEmployees(data.map(d => d.name));
             } else {
@@ -1049,7 +1058,7 @@ export default function CustomerDataEntryPage() {
         const cleanPan = panNumber || 'UNKNOWN_PAN';
         const fileName = `${cleanPan}_${type}_${Date.now()}.${fileExt}`;
         const filePath = `loans/${fileName}`;
-        
+
         const { error: uploadError, data } = await supabase.storage
             .from('customer_kyc')
             .upload(filePath, file, { upsert: true });
@@ -1069,7 +1078,7 @@ export default function CustomerDataEntryPage() {
 
     // 3-Way Reconciliation Engine between Form, Aadhaar Scan, and PAN Scan
     const evaluateDeviations = (
-        currentAadhaar = scannedAadhaar, 
+        currentAadhaar = scannedAadhaar,
         currentPan = scannedPan,
         currentName = customerName,
         currentDob = birthday,
@@ -1082,7 +1091,7 @@ export default function CustomerDataEntryPage() {
         if (currentAadhaar?.fullName || currentPan?.fullName || currentName) {
             const aadhaarName = currentAadhaar?.fullName || '';
             const panName = currentPan?.fullName || '';
-            
+
             let status: 'MATCH' | 'WARNING' | 'MISMATCH' = 'MATCH';
             let msg = 'Name matches across verified records.';
 
@@ -1294,9 +1303,9 @@ export default function CustomerDataEntryPage() {
 
             // Run cross-check
             const devList = evaluateDeviations(
-                scanned, 
-                scannedPan, 
-                customerName || scanned.fullName || '', 
+                scanned,
+                scannedPan,
+                customerName || scanned.fullName || '',
                 birthday || scanned.dob || '',
                 aadharNumber || scanned.idNumber || '',
                 panNumber
@@ -1377,9 +1386,9 @@ export default function CustomerDataEntryPage() {
 
             // Run cross-check
             const devList = evaluateDeviations(
-                scanned, 
-                scannedPan, 
-                customerName || scanned.fullName || '', 
+                scanned,
+                scannedPan,
+                customerName || scanned.fullName || '',
                 birthday || scanned.dob || '',
                 aadharNumber || scanned.idNumber || '',
                 panNumber
@@ -1426,9 +1435,9 @@ export default function CustomerDataEntryPage() {
 
             // Run 3-way cross-check
             const devList = evaluateDeviations(
-                scannedAadhaar, 
-                scanned, 
-                customerName || scanned.fullName || '', 
+                scannedAadhaar,
+                scanned,
+                customerName || scanned.fullName || '',
                 birthday || scanned.dob || '',
                 aadharNumber,
                 panNumber
@@ -1466,7 +1475,7 @@ export default function CustomerDataEntryPage() {
         if (scannedPan?.idNumber) setPanNumber(scannedPan.idNumber.toUpperCase());
         setIsDeviationDialogOpen(false);
     };
-    
+
     // UI State
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState('');
@@ -1481,7 +1490,7 @@ export default function CustomerDataEntryPage() {
         }
         setError('');
         setIsLoading(true);
-        
+
         try {
             const { data, error: fetchError } = await supabase
                 .from('customer_data')
@@ -1490,11 +1499,11 @@ export default function CustomerDataEntryPage() {
                 .order('created_at', { ascending: false })
                 .limit(1)
                 .single();
-                
+
             if (fetchError && fetchError.code !== 'PGRST116') {
                 throw fetchError;
             }
-            
+
             if (data) {
                 // Existing record found: auto-populate all known customer details
                 setCustomerName(data.customer_name || '');
@@ -1552,7 +1561,7 @@ export default function CustomerDataEntryPage() {
                 setPermanentAddress(data.permanent_address || '');
                 setPermanentAddressLandmark(data.permanent_address_landmark || '');
                 setPermanentPhone(data.permanent_phone || '');
-                
+
                 if (data.salary_bank_name) {
                     if (BANK_OPTIONS.includes(data.salary_bank_name)) {
                         setSalaryBankName(data.salary_bank_name);
@@ -1632,7 +1641,7 @@ export default function CustomerDataEntryPage() {
                 // New customer: reset existing record
                 setExistingRecord(null);
             }
-            
+
             setStep(2);
             setActiveSectionIndex(0);
         } catch (err: any) {
@@ -1737,7 +1746,7 @@ export default function CustomerDataEntryPage() {
             setStep(1);
         }
     };
-    
+
     const buildCustomerPayload = (selectedAuthor?: string, skipReason?: string) => {
         const author = selectedAuthor || entryPersonName;
         const isSkippingEligibility = isLoan && (Boolean(skipReason && skipReason.trim()) || incomeCategory === 'business');
@@ -1805,8 +1814,8 @@ export default function CustomerDataEntryPage() {
             permanent_district: isLoan ? (permanentDistrict.trim() || null) : null,
             permanent_state: isLoan ? (permanentState.trim() || null) : null,
             permanent_address: isLoan ? (
-                permanentAddress.trim() || 
-                [permanentStreet, permanentCity, permanentDistrict, permanentState, permanentPincode ? `PIN: ${permanentPincode}` : ''].filter(Boolean).join(', ') || 
+                permanentAddress.trim() ||
+                [permanentStreet, permanentCity, permanentDistrict, permanentState, permanentPincode ? `PIN: ${permanentPincode}` : ''].filter(Boolean).join(', ') ||
                 null
             ) : null,
             permanent_address_landmark: isLoan ? (permanentAddressLandmark.trim() || null) : null,
@@ -1976,8 +1985,8 @@ export default function CustomerDataEntryPage() {
             // 1. Resolve branch ID from entry location
             const loc = (customerPayload.entry_location || entryLocation || '').toLowerCase().trim();
             let targetBranchId = 'b1'; // default to Guwahati / HO
-            const matchedBranch = branches.find(b => 
-                b.name.toLowerCase().trim() === loc || 
+            const matchedBranch = branches.find(b =>
+                b.name.toLowerCase().trim() === loc ||
                 (loc === 'ho' && b.id === 'b1')
             );
             if (matchedBranch) {
@@ -2061,9 +2070,9 @@ export default function CustomerDataEntryPage() {
 
             if (achievementRow) {
                 const currentItems: any[] = Array.isArray(achievementRow.items) ? [...achievementRow.items] : [];
-                
+
                 // Match existing item by PAN number or Customer Name + Phone Number
-                const existingIdx = currentItems.findIndex((it: any) => 
+                const existingIdx = currentItems.findIndex((it: any) =>
                     (cleanPan && it.panNumber === cleanPan) ||
                     (it.customerName?.toLowerCase().trim() === cleanCustomerName.toLowerCase().trim() && it.phoneNumber === cleanPhone)
                 );
@@ -2151,19 +2160,19 @@ export default function CustomerDataEntryPage() {
                     .from('customer_data')
                     .update(customerPayload)
                     .eq('id', existingRecord.id);
-                    
+
                 if (updateError) throw updateError;
             } else {
                 const { error: insertError } = await supabase
                     .from('customer_data')
                     .insert([customerPayload]);
-                    
+
                 if (insertError) throw insertError;
             }
 
             // Auto-populate customer record as an active line item in the daily entries ledger
             await syncCustomerToEntryPage(customerPayload, finalAuthor);
-            
+
             setIsEarlySaveModalOpen(false);
             setEligibilitySkipReason('');
             setSuccess(true);
@@ -2349,7 +2358,7 @@ export default function CustomerDataEntryPage() {
             handleNextSection();
             return;
         }
-        
+
         // Final validation
         if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
         if (!customerType) { setError('Please select a Customer Type.'); setActiveSectionIndex(0); return; }
@@ -2389,210 +2398,314 @@ export default function CustomerDataEntryPage() {
         await executeCustomerSave(entryPersonName);
     };
 
+    const customerTypeOptions: BoardSelectOption[] = useMemo(() => [
+        { value: 'Loans', label: 'Loans', haloClass: 'bg-chart-1/25', dotClass: 'bg-chart-1-active' },
+        { value: 'Insurance', label: 'Insurance', haloClass: 'bg-chart-2/25', dotClass: 'bg-chart-2-active' },
+        { value: 'Forex', label: 'Forex', haloClass: 'bg-chart-3/25', dotClass: 'bg-chart-3-active' },
+        { value: 'Consulting', label: 'Consulting', haloClass: 'bg-chart-4/25', dotClass: 'bg-chart-4-active' },
+        { value: 'Investments', label: 'Investments', haloClass: 'bg-chart-8/25', dotClass: 'bg-chart-8-active' },
+    ], []);
+
+    const productOptions: BoardSelectOption[] = useMemo(
+        () => availableProducts.map((p: any) => ({ value: p.name, label: p.name })),
+        [availableProducts],
+    );
+
+    const maritalStatusOptions: BoardSelectOption[] = useMemo(() => [
+        { value: 'Single', label: 'Single' },
+        { value: 'Married', label: 'Married' },
+        { value: 'Divorced', label: 'Divorced' },
+        { value: 'Widowed', label: 'Widowed' },
+    ], []);
+
+    const educationOptions: BoardSelectOption[] = useMemo(() => [
+        { value: 'Undergraduate', label: 'Undergraduate / 10+2' },
+        { value: 'Graduate', label: 'Graduate' },
+        { value: 'Post Graduate', label: 'Post Graduate' },
+        { value: 'Professional', label: 'Professional (CA, CS, MBBS, LLB, etc.)' },
+        { value: 'Doctorate', label: 'Doctorate / PhD' },
+        { value: 'Others', label: 'Others' },
+    ], []);
+
+    const incomeTypeOptions: BoardSelectOption[] = useMemo(() => [
+        { value: 'Salary - Government', label: 'Salary - Government' },
+        { value: 'Salary - Private', label: 'Salary - Private' },
+        { value: 'Business', label: 'Business' },
+        { value: 'SEP - Business', label: 'SEP - Business' },
+        { value: 'SEP - Government Salary', label: 'SEP - Government Salary' },
+        { value: 'SEP - Private Salary', label: 'SEP - Private Salary' },
+        { value: 'Others', label: 'Others' },
+    ], []);
+
+    const yearlyIncomeOptions: BoardSelectOption[] = useMemo(() => [
+        { value: 'Below 2.5L', label: 'Below 2.5L' },
+        { value: '2.5L - 5L', label: '2.5L - 5L' },
+        { value: '5L - 10L', label: '5L - 10L' },
+        { value: '10L - 20L', label: '10L - 20L' },
+        { value: 'Above 20L', label: 'Above 20L' },
+    ], []);
+
+    const residenceOwnershipOptions: BoardSelectOption[] = useMemo(() => [
+        { value: 'Owned', label: 'Owned' },
+        { value: 'Rented', label: 'Rented' },
+        { value: 'CO-PROVIDED', label: 'Company Provided' },
+        { value: 'Parental', label: 'Parental / Family' },
+        { value: 'Others', label: 'Others' },
+    ], []);
+
+    const employeeOptions: BoardSelectOption[] = useMemo(
+        () => employees.map(name => ({ value: name, label: name })),
+        [employees],
+    );
+
+    const consultantSelectOptions: BoardSelectOption[] = useMemo(
+        () => branchConsultants.map(c => ({ value: c.name, label: c.name })),
+        [branchConsultants],
+    );
+
+    const managerSelectOptions: BoardSelectOption[] = useMemo(
+        () => managerOptions.map(m => ({ value: m, label: m })),
+        [managerOptions],
+    );
+
+    const obligationTypeOptions: BoardSelectOption[] = useMemo(
+        () => OBLIGATION_TYPES.map(t => ({ value: t, label: t })),
+        [],
+    );
+
+    const branchSelectOptions: BoardSelectOption[] = useMemo(
+        () => branches.map(b => ({ value: b.name, label: b.name })),
+        [branches],
+    );
+
+    const ActiveSectionIcon = sections[activeSectionIndex]?.icon || RiBankLine;
+    const progressPct = Math.round(((activeSectionIndex + 1) / Math.max(1, sections.length)) * 100);
+
     return (
-        <div className="min-h-screen flex items-center justify-center p-3 sm:p-6 md:p-8 relative overflow-hidden bg-slate-50 dark:bg-slate-900">
-            {/* Ambient Lighting Gradients */}
-            <div className="absolute top-[-10%] left-[-10%] w-[45%] h-[50%] bg-accent-200/40 dark:bg-accent-900/20 rounded-full blur-[130px] mix-blend-multiply dark:mix-blend-screen pointer-events-none"></div>
-            <div className="absolute bottom-[-10%] right-[-10%] w-[45%] h-[50%] bg-accent-300/30 dark:bg-accent-950/40 rounded-full blur-[130px] mix-blend-multiply dark:mix-blend-screen pointer-events-none"></div>
-            <div className="absolute top-[25%] right-[15%] w-[35%] h-[35%] bg-accent-100/40 dark:bg-accent-900/15 rounded-full blur-[110px] mix-blend-multiply dark:mix-blend-screen pointer-events-none"></div>
-
-            <LiquidGlassCard
-                glowIntensity="md"
-                shadowIntensity="lg"
-                borderRadius="2.5rem"
-                blurIntensity="lg"
-                className={`relative z-10 w-full transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
-                    step === 1 
-                        ? 'max-w-[480px] p-8 sm:p-10' 
-                        : (isLoan && activeSectionIndex === 5 ? 'max-w-5xl p-6 sm:p-10' : 'max-w-3xl p-6 sm:p-10')
-                } bg-white/75 dark:bg-slate-900/75 shadow-2xl border border-white/70 dark:border-white/10`}
-            >
-                <button 
-                    onClick={() => {
-                        if (step === 2 && activeSectionIndex > 0) {
-                            setActiveSectionIndex(prev => prev - 1);
-                        } else if (step === 2) {
-                            setStep(1);
-                        } else {
-                            navigate('/');
-                        }
-                    }}
-                    className="absolute top-6 left-6 text-slate-400 hover:text-indigo-600 transition-colors p-2 rounded-xl hover:bg-slate-100/60 dark:hover:bg-slate-800/60"
-                    title="Go back"
-                >
-                    <ArrowLeft className="w-5 h-5" />
-                </button>
-                
-                <div className="text-center mb-8 mt-1">
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 text-[10px] font-extrabold uppercase tracking-widest border border-indigo-200/60 dark:border-indigo-500/20 mb-2">
-                        {step === 1 ? 'Customer Identification' : isLoan ? 'Loan Application Form' : isForex ? 'Forex Customer Entry' : 'Customer Profile Form'}
-                    </div>
-                    <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                        {step === 1 ? 'Customer Verification' : isForex ? 'Forex Data Entry' : 'Customer Data Entry'}
-                    </h1>
-                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 max-w-sm mx-auto">
-                        {step === 1 
-                            ? 'Verify PAN to start or check existing customer profile.' 
-                            : isLoan 
-                                ? 'Complete loan applicant credentials, KYC, and guarantor details.' 
-                                : isForex
-                                    ? 'Streamlined 2-step profile and address verification for forex walk-ins.'
-                                    : 'Complete basic customer requirement profile.'}
-                    </p>
-                </div>
-                
-                {error && (
-                    <div className="p-4 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 rounded-2xl mb-6 flex items-start gap-3 animate-in fade-in slide-in-from-top-2">
-                        <AlertTriangle className="w-5 h-5 mt-0.5 shrink-0" />
-                        <p className="text-xs sm:text-sm font-medium">{error}</p>
-                    </div>
+        <div className={cx(
+            "min-h-screen bg-background-secondary-default text-text-primary px-4 py-6 sm:px-6 sm:py-8",
+            step === 1 && "flex flex-col justify-center"
+        )}>
+            <div
+                className={cx(
+                    "mx-auto w-full flex flex-col gap-4",
+                    step === 1 ? "max-w-[460px]" : "max-w-5xl"
                 )}
-                
-                {success ? (
-                    <div className="flex flex-col items-center justify-center py-12 animate-in zoom-in duration-500 text-center">
-                        <div className="w-20 h-20 bg-emerald-100 dark:bg-emerald-950/50 rounded-full flex items-center justify-center mb-5 ring-8 ring-emerald-50 dark:ring-emerald-900/20">
-                            <CheckCircle2 className="w-10 h-10 text-emerald-600 dark:text-emerald-400" />
+            >
+                {/* Top Navigation Bar */}
+                <header className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <IconButton
+                            icon={RiArrowLeftLine}
+                            aria-label="Go back"
+                            title="Go back"
+                            onClick={() => {
+                                setError('');
+                                if (step === 2) {
+                                    handlePrevSection();
+                                } else {
+                                    navigate('/');
+                                }
+                            }}
+                        />
+                        {step === 2 && (
+                            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-accent-400 to-accent-600 text-text-white shadow-xs">
+                                <ActiveSectionIcon className="size-4.5" aria-hidden />
+                            </span>
+                        )}
+                        <div className="min-w-0">
+                            <h1 className="text-title-2-semibold text-text-primary truncate">
+                                {step === 1
+                                    ? 'Customer Verification'
+                                    : isForex
+                                        ? 'Forex Data Entry'
+                                        : 'Customer Data Entry'}
+                            </h1>
                         </div>
-                        <h2 className="text-2xl font-bold text-slate-900 dark:text-white mb-2">Customer Profile Saved!</h2>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">Record successfully created and linked to terminal.</p>
                     </div>
-                ) : (
-                    <form onSubmit={step === 1 ? handlePanLookup : handleSubmit} className="space-y-6">
-                        
-                        {/* STEP 1: Location & PAN Verification (Refined, Focused Proportions) */}
-                        {step === 1 && (
-                            <div className="space-y-6 animate-in fade-in duration-300">
-                                {/* Operating Location Dropdown */}
-                                <div className="space-y-2">
-                                    <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center justify-between">
-                                        <span className="flex items-center gap-1.5">
-                                            <MapPin className="w-3.5 h-3.5 text-indigo-500" />
-                                            <span>Operating Location</span>
-                                        </span>
-                                        {!isAdmin && Boolean(userBranchName) && (
-                                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold bg-emerald-50 dark:bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
-                                                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                                                Assigned Branch
-                                            </span>
-                                        )}
-                                    </label>
-                                    <div className="relative">
-                                        <button
-                                            type="button"
-                                            disabled={!isAdmin && Boolean(userBranchName)}
-                                            onClick={() => {
-                                                if (isAdmin || !userBranchName) {
-                                                    setIsLocationDropdownOpen(!isLocationDropdownOpen);
-                                                }
-                                            }}
-                                            className={`flex items-center justify-between h-12 w-full rounded-2xl border border-slate-200/90 dark:border-slate-700 bg-white/90 dark:bg-slate-800/90 px-4 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all shadow-xs ${(!isAdmin && Boolean(userBranchName)) ? 'cursor-default opacity-95' : 'hover:border-slate-300'}`}
-                                        >
-                                            <div className="flex items-center gap-2.5">
-                                                <div className="w-2 h-2 rounded-full bg-emerald-500 ring-4 ring-emerald-500/20" />
-                                                <span className="font-semibold text-slate-800 dark:text-slate-100">{entryLocation}</span>
-                                            </div>
-                                            {(isAdmin || !userBranchName) && (
-                                                <ChevronDown className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isLocationDropdownOpen ? 'rotate-180' : ''}`} />
-                                            )}
-                                        </button>
-                                        
-                                        {(isAdmin || !userBranchName) && isLocationDropdownOpen && (
-                                            <>
-                                                <div className="fixed inset-0 z-40" onClick={() => setIsLocationDropdownOpen(false)}></div>
-                                                <div className="absolute top-full left-0 w-full mt-2 bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-100 dark:border-slate-700 py-1.5 z-50 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
-                                                    {branches.map(branch => (
-                                                        <button
-                                                            key={branch.id}
-                                                            type="button"
-                                                            onClick={() => {
-                                                                if (branch.name !== entryLocation) {
-                                                                    setEntryLocation(branch.name);
-                                                                    setEntryPersonName('');
-                                                                }
-                                                                setIsLocationDropdownOpen(false);
-                                                            }}
-                                                            className={`w-full text-left px-4 py-2.5 text-sm transition-colors flex items-center justify-between ${entryLocation === branch.name ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 font-semibold' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700/50'}`}
-                                                        >
-                                                            <span>{branch.name}</span>
-                                                            {entryLocation === branch.name && <Check className="w-4 h-4 text-indigo-600" />}
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-                                
-                                {/* PAN Card Number with Ergonomic Proportions */}
-                                <div className="space-y-2">
-                                    <div className="flex items-center justify-between">
-                                        <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                                            <CreditCard className="w-3.5 h-3.5 text-indigo-500" />
-                                            <span>PAN Card Number</span>
-                                        </label>
-                                        <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/60 px-2 py-0.5 rounded-full border border-indigo-200/50 dark:border-indigo-800">
-                                            10 Alphanumeric
-                                        </span>
-                                    </div>
-                                    <Input 
-                                        type="text" 
-                                        value={panNumber}
-                                        onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
-                                        placeholder="ABCDE1234F"
-                                        maxLength={10}
-                                        required
-                                        className="h-14 bg-white/90 dark:bg-slate-800/90 border-slate-200/90 dark:border-slate-700 text-slate-900 dark:text-white placeholder:text-slate-300 dark:placeholder:text-slate-600 rounded-2xl shadow-xs font-mono tracking-[0.25em] text-center text-lg font-bold uppercase focus:ring-4 focus:ring-indigo-500/10 focus:border-indigo-600 transition-all"
-                                    />
-                                    <p className="text-[11px] text-slate-400 text-center pt-0.5">
-                                        Verified across all branch databases to prevent duplicate customer records.
-                                    </p>
-                                </div>
 
-                                <Button 
-                                    type="submit" 
-                                    variant="primary"
-                                    size="large"
-                                    disabled={isLoading || panNumber.length < 10}
-                                    className="w-full h-12 mt-2 text-headline-medium flex items-center justify-center gap-2"
-                                >
-                                    {isLoading ? <Loader2 className="w-5 h-5 animate-spin" /> : (
-                                        <><span>Verify Customer PAN</span><ArrowRight className="w-4 h-4" /></>
-                                    )}
-                                </Button>
+                    <div className="flex shrink-0 items-center gap-2">
+                        {step === 2 && (
+                            <div className="hidden sm:flex items-center gap-1.5">
+                                <Chip variant="caption" color="cyan">
+                                    {entryLocation}
+                                </Chip>
+                                {panNumber && (
+                                    <Chip variant="caption" color="gray" className="font-mono">
+                                        {panNumber}
+                                    </Chip>
+                                )}
                             </div>
                         )}
-                        
-                        {/* STEP 2: Multi-Section Form with Google Modern Stepper Dots */}
+                        <ThemeToggle appearance="segmented" size="small" />
+                    </div>
+                </header>
+
+                {error && (
+                    <div
+                        role="alert"
+                        className="flex items-start gap-2.5 rounded-2xl border border-border-error-default bg-notification-error-background px-4 py-3 text-notification-error-foreground shadow-2xs"
+                    >
+                        <RiErrorWarningLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+                        <p className="text-body-2-medium">{error}</p>
+                    </div>
+                )}
+
+                {success ? (
+                    <div className="rounded-3xl border border-separator-border bg-background-primary-default p-12 shadow-card flex flex-col items-center justify-center text-center gap-3">
+                        <div className="flex size-16 items-center justify-center rounded-2xl bg-notification-success-background text-notification-success-foreground shadow-xs">
+                            <RiCheckboxCircleLine className="size-8" aria-hidden />
+                        </div>
+                        <h2 className="text-title-2-semibold text-text-primary">Profile Saved</h2>
+                        <p className="text-body-regular text-text-secondary">
+                            Linked to {entryLocation} terminal.
+                        </p>
+                    </div>
+                ) : (
+                    <form onSubmit={step === 1 ? handlePanLookup : handleSubmit} className="space-y-4">
+
+                        {/* STEP 1: Elevated Petrol-Teal Branded Verification Card */}
+                        {step === 1 && (
+                            <div className="rounded-[28px] border border-separator-border bg-background-tertiary-default/70 p-2 shadow-sm">
+                                <div className="overflow-hidden rounded-2xl border border-separator-border bg-background-primary-default shadow-card">
+                                    {/* Brand Accent Header Band */}
+                                    <div className="flex items-center justify-between gap-3 bg-gradient-to-br from-accent-600 via-accent-700 to-accent-800 px-6 py-5 text-text-white">
+                                        <div className="flex items-center gap-3">
+                                            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/15 ring-1 ring-white/20">
+                                                <RiShieldCheckFill className="size-5" aria-hidden />
+                                            </span>
+                                            <div>
+                                                <div className="text-headline-semibold leading-tight">PAN Verification</div>
+                                                <div className="text-caption-1-medium opacity-80">Siroi Financial Consultancy</div>
+                                            </div>
+                                        </div>
+                                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-caption-1-semibold ring-1 ring-white/20">
+                                            <span className="size-1.5 rounded-full bg-brand-gold" />
+                                            <span>{entryLocation}</span>
+                                        </span>
+                                    </div>
+
+                                    {/* Card Form Body */}
+                                    <div className="p-6 space-y-5">
+                                        <Field
+                                            label="Branch"
+                                            trailing={
+                                                !isAdmin && Boolean(userBranchName) ? (
+                                                    <Chip variant="caption" color="lime">Assigned</Chip>
+                                                ) : null
+                                            }
+                                        >
+                                            {!isAdmin && Boolean(userBranchName) ? (
+                                                <div className="flex h-10 w-full items-center gap-2 rounded-xl border border-separator-border bg-background-secondary-default px-3 text-body-medium text-text-primary">
+                                                    <RiMapPin2Fill className="size-4 text-accent-600 shrink-0" aria-hidden />
+                                                    <span>{entryLocation}</span>
+                                                </div>
+                                            ) : (
+                                                <BoardSelect
+                                                    ariaLabel="Operating branch"
+                                                    value={entryLocation}
+                                                    onChange={(val) => {
+                                                        if (val && val !== entryLocation) {
+                                                            setEntryLocation(val);
+                                                            setEntryPersonName('');
+                                                        }
+                                                    }}
+                                                    options={branchSelectOptions}
+                                                    placeholder="Select branch"
+                                                    triggerClassName="h-11"
+                                                />
+                                            )}
+                                        </Field>
+
+                                        <Field
+                                            label="PAN Number"
+                                            required
+                                            trailing={
+                                                panNumber.length === 10 ? (
+                                                    <Chip variant="caption" color="lime">10/10</Chip>
+                                                ) : (
+                                                    <span className="font-mono text-caption-1-semibold text-text-tertiary tabular-nums">
+                                                        {panNumber.length}/10
+                                                    </span>
+                                                )
+                                            }
+                                        >
+                                            <FormInput
+                                                type="text"
+                                                value={panNumber}
+                                                onChange={(e) => setPanNumber(e.target.value.toUpperCase())}
+                                                placeholder="ABCDE1234F"
+                                                maxLength={10}
+                                                required
+                                                dir="ltr"
+                                                mono
+                                                className="h-12 bg-background-secondary-default/50 text-center text-title-3-semibold tracking-[0.24em] uppercase"
+                                            />
+                                            {/* Subtle 10-slot character progress rail */}
+                                            <div className="grid grid-cols-10 gap-1 pt-1" aria-hidden="true">
+                                                {Array.from({ length: 10 }).map((_, idx) => (
+                                                    <span
+                                                        key={idx}
+                                                        className={cx(
+                                                            "h-1 rounded-full transition-colors duration-150",
+                                                            idx < panNumber.length
+                                                                ? panNumber.length === 10
+                                                                    ? "bg-state-success-base"
+                                                                    : "bg-accent-500"
+                                                                : "bg-background-tertiary-default"
+                                                        )}
+                                                    />
+                                                ))}
+                                            </div>
+                                        </Field>
+
+                                        <Button
+                                            type="submit"
+                                            variant="primary"
+                                            size="large"
+                                            disabled={isLoading || panNumber.length < 10}
+                                            trailingIcon={isLoading ? undefined : RiArrowRightLine}
+                                            className="w-full"
+                                        >
+                                            {isLoading ? <SpinnerGlyph size="sm" className="text-current" /> : 'Verify PAN'}
+                                        </Button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STEP 2: Multi-Section Form with Elevated Tray + Stepper Rail */}
                         {step === 2 && (
-                            <div className="space-y-6 animate-in fade-in duration-300">
-                                
-                                {/* Existing customer record indicator if found */}
+                            <div className="space-y-4">
+
                                 {existingRecord && (
-                                    <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/50 text-emerald-800 dark:text-emerald-200 rounded-2xl flex items-center justify-between text-xs font-medium animate-in fade-in">
-                                        <div className="flex items-center gap-2.5">
-                                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                            <span>
-                                                Existing profile found for PAN <strong className="font-mono">{panNumber}</strong> ({existingRecord.entry_location || 'Branch'}). Details auto-populated.
+                                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-primary-default px-4 py-3 shadow-card">
+                                        <div className="flex min-w-0 items-center gap-2.5">
+                                            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-status-lime-background text-status-lime-text">
+                                                <RiCheckboxCircleLine className="size-4" aria-hidden />
+                                            </span>
+                                            <span className="text-body-2-medium text-text-primary truncate">
+                                                Existing profile · <span className="font-mono font-semibold">{panNumber}</span> ({existingRecord.entry_location || 'Branch'})
                                             </span>
                                         </div>
-                                        <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-200/60 dark:bg-emerald-800/60 text-emerald-800 dark:text-emerald-200 px-2 py-0.5 rounded-full shrink-0">
-                                            Auto-Filled
-                                        </span>
+                                        <Chip variant="caption" color="lime">Auto-filled</Chip>
                                     </div>
                                 )}
 
-                                {/* Google Modern Step Dots Indicator */}
-                                <div className="space-y-4 pt-1 pb-2">
-                                    {/* Desktop & Tablet: Connected Dot Stepper */}
-                                    <div className="relative flex items-center justify-between max-w-xl mx-auto px-2">
+                                {/* Elevated Stepper Rail + Progress Bar */}
+                                <nav
+                                    aria-label="Form progress"
+                                    className="rounded-2xl border border-separator-border bg-background-primary-default p-3 shadow-card space-y-3"
+                                >
+                                    <ol className="flex items-center justify-between gap-1 sm:gap-2 overflow-x-auto">
                                         {sections.map((sec, idx) => {
                                             const isActive = idx === activeSectionIndex;
                                             const isDone = idx < activeSectionIndex;
+                                            const StepIcon = sec.icon;
 
                                             return (
                                                 <React.Fragment key={sec.id}>
-                                                    {/* Step Dot & Label */}
-                                                    <div className="flex flex-col items-center relative z-10">
+                                                    <li className="flex shrink-0 items-center">
                                                         <button
                                                             type="button"
                                                             onClick={() => {
@@ -2603,840 +2716,785 @@ export default function CustomerDataEntryPage() {
                                                                     setActiveSectionIndex(idx);
                                                                 }
                                                             }}
-                                                            className={`relative flex items-center justify-center transition-all duration-300 rounded-full select-none ${
+                                                            aria-current={isActive ? 'step' : undefined}
+                                                            className={cx(
+                                                                "group flex items-center gap-2 rounded-xl px-2.5 py-1.5 transition-all duration-150 cursor-pointer",
+                                                                "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                                                                 isActive
-                                                                    ? 'w-9 h-9 bg-indigo-600 text-white font-bold text-xs ring-4 ring-indigo-500/20 dark:ring-indigo-400/25 shadow-md  scale-105'
+                                                                    ? "bg-accent-600 text-text-white shadow-xs"
                                                                     : isDone
-                                                                        ? 'w-8 h-8 bg-indigo-600 dark:bg-indigo-500 text-white font-bold text-xs hover:scale-105 shadow-xs cursor-pointer'
-                                                                        : 'w-8 h-8 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 font-semibold text-xs border border-slate-200/80 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 cursor-pointer'
-                                                            }`}
-                                                            title={`Step ${idx + 1}: ${sec.title}`}
-                                                        >
-                                                            {isDone ? (
-                                                                <Check className="w-4 h-4 stroke-[2.5]" />
-                                                            ) : (
-                                                                <span>{idx + 1}</span>
+                                                                        ? "bg-background-secondary-default text-text-primary hover:bg-background-tertiary-default"
+                                                                        : "text-text-tertiary hover:bg-background-secondary-default hover:text-text-secondary"
                                                             )}
+                                                        >
+                                                            <span
+                                                                className={cx(
+                                                                    "flex size-5 shrink-0 items-center justify-center rounded-md text-caption-2-semibold tabular-nums",
+                                                                    isActive
+                                                                        ? "bg-white/20 text-text-white"
+                                                                        : isDone
+                                                                            ? "bg-status-lime-background text-status-lime-text"
+                                                                            : "bg-background-tertiary-default text-text-tertiary"
+                                                                )}
+                                                            >
+                                                                {isDone ? (
+                                                                    <RiCheckLine className="size-3.5" aria-hidden />
+                                                                ) : (
+                                                                    <StepIcon className="size-3.5" aria-hidden />
+                                                                )}
+                                                            </span>
+                                                            <span className="hidden sm:inline text-body-2-medium whitespace-nowrap">
+                                                                {sec.shortTitle}
+                                                            </span>
                                                         </button>
-                                                        
-                                                        <span className={`text-[11px] mt-2 font-medium transition-colors text-center max-w-[80px] truncate ${
-                                                            isActive 
-                                                                ? 'text-indigo-600 dark:text-indigo-400 font-bold' 
-                                                                : isDone 
-                                                                    ? 'text-slate-700 dark:text-slate-300 font-semibold' 
-                                                                    : 'text-slate-400 dark:text-slate-500'
-                                                        }`}>
-                                                            {sec.shortTitle}
-                                                        </span>
-                                                    </div>
-
-                                                    {/* Hairline connecting track between dots */}
+                                                    </li>
                                                     {idx < sections.length - 1 && (
-                                                        <div className="flex-1 h-[2px] mx-2 -mt-6 transition-all duration-500 rounded-full relative overflow-hidden bg-slate-200 dark:bg-slate-800">
-                                                            <div 
-                                                                className={`h-full transition-all duration-500 ${
-                                                                    idx < activeSectionIndex 
-                                                                        ? 'w-full bg-indigo-600 dark:bg-indigo-500' 
-                                                                        : 'w-0'
-                                                                }`} 
+                                                        <li aria-hidden="true" className="h-px min-w-2 flex-1 bg-separator-border">
+                                                            <div
+                                                                className={cx(
+                                                                    "h-full bg-accent-500 transition-[width] duration-300 ease-out",
+                                                                    idx < activeSectionIndex ? "w-full" : "w-0"
+                                                                )}
                                                             />
-                                                        </div>
+                                                        </li>
                                                     )}
                                                 </React.Fragment>
                                             );
                                         })}
-                                    </div>
+                                    </ol>
+                                    <ProgressBar
+                                        aria-label="Form completion progress"
+                                        value={progressPct}
+                                        size="sm"
+                                    />
+                                </nav>
 
-                                    {/* Google Dynamic Capsule Dots (Pagination indicator) */}
-                                    <div className="flex items-center justify-center gap-1.5 pt-1">
-                                        {sections.map((sec, idx) => (
-                                            <button
-                                                key={sec.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    if (idx <= activeSectionIndex) {
-                                                        setError('');
-                                                        setActiveSectionIndex(idx);
-                                                    } else if (validateCurrentSection(activeSectionIndex)) {
-                                                        setActiveSectionIndex(idx);
-                                                    }
-                                                }}
-                                                className={`h-1.5 rounded-full transition-all duration-300 ${
-                                                    idx === activeSectionIndex
-                                                        ? 'w-6 bg-indigo-600 dark:bg-indigo-400'
-                                                        : idx < activeSectionIndex
-                                                            ? 'w-1.5 bg-indigo-300 dark:bg-indigo-700 hover:bg-indigo-400'
-                                                            : 'w-1.5 bg-slate-200 dark:bg-slate-700 hover:bg-slate-300'
-                                                }`}
-                                                title={`Step ${idx + 1}: ${sec.title}`}
-                                            />
-                                        ))}
-                                    </div>
-                                </div>
+                                {/* Main Elevated Form Card */}
+                                <div className="rounded-3xl border border-separator-border bg-background-primary-default p-6 sm:p-7 shadow-card space-y-6">
 
-                                {/* SECTION CONTENTS */}
+                                    {/* SECTION CONTENTS */}
 
-                                {/* === LOAN FORM SECTIONS === */}
-                                {isLoan && (
-                                    <div className="space-y-5">
-                                        
-                                        {/* SECTION 1: Loan & Requirements */}
-                                        {activeSectionIndex === 0 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Customer Name</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="text" value={customerName} onChange={(e) => setCustomerName(formatCustomerName(e.target.value))} placeholder="Full Name as on PAN" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
+                                    {/* === LOAN FORM SECTIONS === */}
+                                    {isLoan && (
+                                        <div className="space-y-5">
+
+                                            {/* SECTION 1: Loan & Requirements */}
+                                            {activeSectionIndex === 0 && (
+                                                <div className="space-y-6">
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <Field label="Customer Name" required>
+                                                            <FormInput
+                                                                type="text"
+                                                                value={customerName}
+                                                                onChange={(e) => setCustomerName(formatCustomerName(e.target.value))}
+                                                                placeholder="Full name as on PAN"
+                                                                required
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Customer Type" required>
+                                                            <BoardSelect
+                                                                ariaLabel="Customer Type"
+                                                                value={customerType}
+                                                                onChange={(val) => {
+                                                                    setCustomerType(val);
+                                                                    setProduct('');
+                                                                    setActiveSectionIndex(0);
+                                                                }}
+                                                                options={customerTypeOptions}
+                                                                placeholder="Select type"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Loan Product" required>
+                                                            <BoardSelect
+                                                                ariaLabel="Loan Product"
+                                                                value={product}
+                                                                onChange={(val) => setProduct(val)}
+                                                                options={productOptions}
+                                                                placeholder="Select product"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Loan Amount" required>
+                                                            <NumericFormat
+                                                                customInput={FormInput}
+                                                                prefix="₹"
+                                                                mono
+                                                                value={amount}
+                                                                onValueChange={(values) => setAmount(values.value || '')}
+                                                                thousandSeparator=","
+                                                                thousandsGroupStyle="lakh"
+                                                                placeholder="5,00,000"
+                                                                required
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Tenure">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={tenure}
+                                                                onChange={(e) => setTenure(e.target.value)}
+                                                                placeholder="e.g. 60 Months"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Phone Number" required>
+                                                            <FormInput
+                                                                type="tel"
+                                                                value={phoneNumber}
+                                                                onChange={(e) => setPhoneNumber(e.target.value)}
+                                                                placeholder="+91 9876543210"
+                                                                required
+                                                                dir="ltr"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Personal Email">
+                                                            <FormInput
+                                                                type="email"
+                                                                value={emailId}
+                                                                onChange={(e) => setEmailId(e.target.value)}
+                                                                placeholder="name@email.com"
+                                                                dir="ltr"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Association Date">
+                                                            <DatePicker
+                                                                value={associationDate}
+                                                                onChange={(_, dateStr) => setAssociationDate(dateStr)}
+                                                                captionLayout="dropdown"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Aadhaar Number" required>
+                                                            <FormInput
+                                                                type="text"
+                                                                value={aadharNumber}
+                                                                onChange={(e) => setAadharNumber(formatAadhaarInput(e.target.value))}
+                                                                placeholder="1234 5678 9012"
+                                                                maxLength={14}
+                                                                required
+                                                                dir="ltr"
+                                                                mono
+                                                                className="tracking-wider"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Channel Partner">
+                                                            <BankSelect
+                                                                ariaLabel="Channel Partner"
+                                                                value={channelPartner}
+                                                                onChange={setChannelPartner}
+                                                                banks={availableChannelPartners}
+                                                                placeholder="Select bank / NBFC"
+                                                                emptyLabel="None"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Tracking / File Number" className="md:col-span-2">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={trackingNumber}
+                                                                onChange={(e) => setTrackingNumber(e.target.value)}
+                                                                placeholder="LAN / Lead ID"
+                                                                dir="ltr"
+                                                                mono
+                                                            />
+                                                        </Field>
                                                     </div>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Customer Type</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <select 
-                                                            value={customerType} 
-                                                            onChange={(e) => {
-                                                                setCustomerType(e.target.value);
-                                                                setProduct('');
-                                                                setActiveSectionIndex(0);
-                                                            }} 
-                                                            required 
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 font-medium cursor-pointer"
-                                                        >
-                                                            <option value="Loans">Loans</option>
-                                                            <option value="Forex">Forex</option>
-                                                            <option value="Insurance">Insurance</option>
-                                                            <option value="Consulting">Consulting</option>
-                                                            <option value="Investments">Investments</option>
-                                                        </select>
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Loan Product</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <select 
-                                                            value={product} 
-                                                            onChange={(e) => setProduct(e.target.value)} 
-                                                            required 
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 font-medium cursor-pointer"
-                                                        >
-                                                            <option value="">Select Loan Product...</option>
-                                                            {availableProducts.map((p: any) => (
-                                                                <option key={p.id} value={p.name}>{p.name}</option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Loan Amount (₹)</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <NumericFormat 
-                                                            customInput={Input}
-                                                            value={amount} 
-                                                            onValueChange={(values) => setAmount(values.value || '')} 
-                                                            thousandSeparator=","
-                                                            thousandsGroupStyle="lakh"
-                                                            placeholder="e.g. 5,00,000" 
-                                                            required 
-                                                            className="h-11 bg-white/70 dark:bg-slate-800/70 font-mono" 
-                                                        />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                                                            <span>Tenure (Months / Years)</span>
-                                                        </label>
-                                                        <Input 
-                                                            type="text" 
-                                                            value={tenure} 
-                                                            onChange={(e) => setTenure(e.target.value)} 
-                                                            placeholder="e.g. 60 Months or 5 Years" 
-                                                            className="h-11 bg-white/70 dark:bg-slate-800/70" 
-                                                        />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Primary Phone Number</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="+91 9876543210" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Personal Email ID</label>
-                                                        <Input type="email" value={emailId} onChange={(e) => setEmailId(e.target.value)} placeholder="customer@email.com" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <DatePicker
-                                                          label="Association Date"
-                                                          value={associationDate}
-                                                          onChange={(_, dateStr) => setAssociationDate(dateStr)}
-                                                          captionLayout="dropdown"
-                                                          buttonClassName="h-11 bg-white/70 dark:bg-slate-800/70"
-                                                        />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <FileText className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Aadhar Number</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory for Loans</span>
-                                                        </label>
-                                                        <Input 
-                                                            type="text" 
-                                                            value={aadharNumber} 
-                                                            onChange={(e) => setAadharNumber(formatAadhaarInput(e.target.value))} 
-                                                            placeholder="1234 5678 9012" 
-                                                            maxLength={14} 
-                                                            required
-                                                            className="h-11 bg-white/70 dark:bg-slate-800/70 font-mono tracking-widest text-base font-semibold" 
-                                                        />
-                                                    </div>
-
-                                                    {/* Channel Partner (Bank) - Optional */}
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <Landmark className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Channel Partner (Bank)</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                        </label>
-                                                        <select
-                                                            value={channelPartner}
-                                                            onChange={(e) => setChannelPartner(e.target.value)}
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 font-medium cursor-pointer shadow-xs"
-                                                        >
-                                                            <option value="">Select Channel Partner Bank / NBFC...</option>
-                                                            {availableChannelPartners.map(cp => (
-                                                                <option key={cp} value={cp}>{cp}</option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-
-                                                    {/* Tracking Number - Optional */}
-                                                    <div className="space-y-1.5 md:col-span-2">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <FileText className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Tracking / Application Number</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                        </label>
-                                                        <Input
-                                                            type="text"
-                                                            value={trackingNumber}
-                                                            onChange={(e) => setTrackingNumber(e.target.value)}
-                                                            placeholder="e.g. LAN12345678, Lead ID or Bank File No."
-                                                            className="h-11 bg-white/70 dark:bg-slate-800/70 font-mono"
-                                                        />
-                                                    </div>
-
-                                                    {/* DOCUMENT SCAN & VERIFICATION SUITE (For Loans) */}
-                                                    <div className="md:col-span-2 space-y-4 pt-2">
-                                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-1 border-b border-slate-200/60 dark:border-slate-800 gap-2">
-                                                            <div>
-                                                                <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                                                    <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                                                                    KYC Document Verification Suite
-                                                                </span>
-                                                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                                    Upload Aadhaar (Front & Back) and PAN cards. Automatic OCR scans for any spelling or DOB mistakes and alerts for deviations.
-                                                                </p>
-                                                            </div>
-                                                            {deviations.length > 0 && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => setIsDeviationDialogOpen(true)}
-                                                                    className={`text-[11px] font-bold px-3 py-1.5 rounded-xl border flex items-center gap-1.5 transition-all shadow-xs self-start sm:self-auto ${
-                                                                        deviations.some(d => d.status === 'MISMATCH')
-                                                                            ? 'bg-red-50 hover:bg-red-100 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800'
+                                                    {/* KYC Documents (Minimal, Tactile BoardUI Tray) */}
+                                                    <div className="space-y-3 border-t border-separator-border pt-5">
+                                                        <SectionHeading
+                                                            title="KYC Documents"
+                                                            icon={RiShieldCheckLine}
+                                                            accent="teal"
+                                                            trailing={
+                                                                deviations.length > 0 ? (
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="secondary"
+                                                                        size="small"
+                                                                        leadingIcon={RiEyeLine}
+                                                                        onClick={() => setIsDeviationDialogOpen(true)}
+                                                                    >
+                                                                        {deviations.some(d => d.status === 'MISMATCH')
+                                                                            ? 'Mismatch'
                                                                             : deviations.some(d => d.status === 'WARNING')
-                                                                                ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800'
-                                                                                : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
-                                                                    }`}
-                                                                >
-                                                                    <Eye className="w-3.5 h-3.5" />
-                                                                    <span>Review Verification ({deviations.some(d => d.status === 'MISMATCH') ? 'Mismatch' : deviations.some(d => d.status === 'WARNING') ? 'Warning' : 'Matched'})</span>
-                                                                </button>
-                                                            )}
-                                                        </div>
+                                                                                ? 'Review'
+                                                                                : 'Verified'}
+                                                                    </Button>
+                                                                ) : null
+                                                            }
+                                                        />
 
-                                                        {/* 1. Aadhaar Card (Front Side) */}
-                                                        <div className={`p-4 rounded-2xl border transition-all ${
-                                                            scannedAadhaar?.fullName || scannedAadhaar?.dob 
-                                                                ? 'bg-indigo-50/40 dark:bg-indigo-950/20 border-indigo-200/80 dark:border-indigo-800/50' 
-                                                                : 'bg-white/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/60'
-                                                        }`}>
-                                                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                                                                <div className="flex items-center gap-3">
-                                                                    <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-                                                                        <FileText className="w-5 h-5" />
+                                                        <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-2 grid grid-cols-1 gap-2">
+                                                            {/* 1. Aadhaar Front */}
+                                                            <div
+                                                                className={cx(
+                                                                    "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 bg-background-inner-default shadow-card transition-[border-color] duration-150",
+                                                                    (aadharFile || aadharFileUrl || scannedAadhaar?.fullName)
+                                                                        ? "border-accent-500/50"
+                                                                        : "border-separator-border"
+                                                                )}
+                                                            >
+                                                                <div className="flex min-w-0 items-center gap-3">
+                                                                    <div className={cx(
+                                                                        "flex size-9 shrink-0 items-center justify-center rounded-lg",
+                                                                        (aadharFile || aadharFileUrl)
+                                                                            ? "bg-status-lime-background text-status-lime-text"
+                                                                            : "bg-accent-500/12 text-accent-600"
+                                                                    )}>
+                                                                        {isScanningAadhaar ? (
+                                                                            <SpinnerGlyph size="sm" />
+                                                                        ) : (aadharFile || aadharFileUrl) ? (
+                                                                            <RiCheckLine className="size-4" aria-hidden />
+                                                                        ) : (
+                                                                            <RiFileTextLine className="size-4" aria-hidden />
+                                                                        )}
                                                                     </div>
-                                                                    <div>
+                                                                    <div className="min-w-0">
                                                                         <div className="flex items-center gap-2">
-                                                                            <span className="text-xs font-bold text-slate-900 dark:text-white">Aadhaar Card (Front Side)</span>
-                                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
+                                                                            <span className="text-body-2-semibold text-text-primary">Aadhaar Front</span>
+                                                                            <span className="text-text-error-primary text-body-2-medium">*</span>
+                                                                            {(aadharFile || aadharFileUrl) && !isScanningAadhaar && (
+                                                                                <Chip variant="caption" color="lime">Uploaded</Chip>
+                                                                            )}
                                                                         </div>
-                                                                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                                            {aadharFile ? aadharFile.name : (aadharFileUrl ? 'Aadhaar Front uploaded' : 'Upload front photo (Scans Name, DOB, Photo & Aadhaar No)')}
-                                                                        </p>
+                                                                        {(isScanningAadhaar || aadharFile) && (
+                                                                            <p className="text-caption-1-regular text-text-tertiary truncate">
+                                                                                {isScanningAadhaar
+                                                                                    ? (scanProgressAadhaar.status || 'Scanning...')
+                                                                                    : aadharFile?.name}
+                                                                            </p>
+                                                                        )}
                                                                     </div>
                                                                 </div>
-
-                                                                <div className="flex items-center gap-2 w-full sm:w-auto">
-                                                                    <input 
-                                                                        type="file" 
+                                                                <div className="shrink-0">
+                                                                    <input
+                                                                        type="file"
                                                                         ref={aadhaarInputRef}
-                                                                        accept="image/*,application/pdf" 
-                                                                        onChange={handleAadhaarFileChange} 
-                                                                        className="hidden" 
+                                                                        accept="image/*,application/pdf"
+                                                                        onChange={handleAadhaarFileChange}
+                                                                        className="hidden"
                                                                     />
                                                                     <Button
                                                                         type="button"
                                                                         variant="secondary"
+                                                                        size="small"
+                                                                        leadingIcon={isScanningAadhaar ? undefined : RiUpload2Line}
                                                                         disabled={isScanningAadhaar}
                                                                         onClick={() => aadhaarInputRef.current?.click()}
-                                                                        className="text-xs h-9 px-3.5 rounded-xl flex items-center gap-1.5 font-semibold bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50 w-full sm:w-auto justify-center"
                                                                     >
-                                                                        {isScanningAadhaar ? (
-                                                                            <>
-                                                                                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600" />
-                                                                                <span>{scanProgressAadhaar.status || 'Scanning...'}</span>
-                                                                            </>
-                                                                        ) : (
-                                                                            <>
-                                                                                <Upload className="w-3.5 h-3.5 text-indigo-600" />
-                                                                                <span>{aadharFileUrl || aadharFile ? 'Re-upload Front' : 'Upload Aadhaar Front'}</span>
-                                                                            </>
-                                                                        )}
+                                                                        {isScanningAadhaar ? 'Scanning' : (aadharFileUrl || aadharFile) ? 'Replace' : 'Upload'}
                                                                     </Button>
                                                                 </div>
                                                             </div>
-                                                        </div>
 
-                                                        {/* 2. Aadhaar Card (Back Side / Address) */}
-                                                        <div className={`p-4 rounded-2xl border transition-all ${
-                                                            scannedAadhaar?.address || scannedAadhaar?.pincode 
-                                                                ? 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/80 dark:border-emerald-800/50' 
-                                                                : 'bg-white/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/60'
-                                                        }`}>
-                                                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                                                                <div className="flex items-center gap-3">
-                                                                    <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                                                                        <Home className="w-5 h-5" />
+                                                            {/* 2. Aadhaar Back */}
+                                                            <div
+                                                                className={cx(
+                                                                    "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 bg-background-inner-default shadow-card transition-[border-color] duration-150",
+                                                                    (aadharBackFile || aadharBackFileUrl || scannedAadhaar?.address)
+                                                                        ? "border-accent-500/50"
+                                                                        : "border-separator-border"
+                                                                )}
+                                                            >
+                                                                <div className="flex min-w-0 items-center gap-3">
+                                                                    <div className={cx(
+                                                                        "flex size-9 shrink-0 items-center justify-center rounded-lg",
+                                                                        (aadharBackFile || aadharBackFileUrl)
+                                                                            ? "bg-status-lime-background text-status-lime-text"
+                                                                            : "bg-status-cyan-background text-status-cyan-text"
+                                                                    )}>
+                                                                        {isScanningAadhaarBack ? (
+                                                                            <SpinnerGlyph size="sm" />
+                                                                        ) : (aadharBackFile || aadharBackFileUrl) ? (
+                                                                            <RiCheckLine className="size-4" aria-hidden />
+                                                                        ) : (
+                                                                            <RiHome4Line className="size-4" aria-hidden />
+                                                                        )}
                                                                     </div>
-                                                                    <div>
+                                                                    <div className="min-w-0">
                                                                         <div className="flex items-center gap-2">
-                                                                            <span className="text-xs font-bold text-slate-900 dark:text-white">Aadhaar Card (Back Side / Address)</span>
-                                                                            <span className="text-[10px] text-emerald-600 font-bold bg-emerald-50 dark:bg-emerald-950 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">For Address & S/O</span>
+                                                                            <span className="text-body-2-semibold text-text-primary">Aadhaar Back</span>
+                                                                            {(aadharBackFile || aadharBackFileUrl) && !isScanningAadhaarBack && (
+                                                                                <Chip variant="caption" color="lime">Uploaded</Chip>
+                                                                            )}
                                                                         </div>
-                                                                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                                            {aadharBackFile ? aadharBackFile.name : (aadharBackFileUrl ? 'Aadhaar Back uploaded' : 'Upload back photo (Scans Address, Pincode & S/O Father Name)')}
-                                                                        </p>
+                                                                        {(isScanningAadhaarBack || aadharBackFile) && (
+                                                                            <p className="text-caption-1-regular text-text-tertiary truncate">
+                                                                                {isScanningAadhaarBack
+                                                                                    ? (scanProgressAadhaarBack.status || 'Scanning...')
+                                                                                    : aadharBackFile?.name}
+                                                                            </p>
+                                                                        )}
                                                                     </div>
                                                                 </div>
-
-                                                                <div className="flex items-center gap-2 w-full sm:w-auto">
-                                                                    <input 
-                                                                        type="file" 
+                                                                <div className="shrink-0">
+                                                                    <input
+                                                                        type="file"
                                                                         ref={aadhaarBackInputRef}
-                                                                        accept="image/*,application/pdf" 
-                                                                        onChange={handleAadhaarBackFileChange} 
-                                                                        className="hidden" 
+                                                                        accept="image/*,application/pdf"
+                                                                        onChange={handleAadhaarBackFileChange}
+                                                                        className="hidden"
                                                                     />
                                                                     <Button
                                                                         type="button"
                                                                         variant="secondary"
+                                                                        size="small"
+                                                                        leadingIcon={isScanningAadhaarBack ? undefined : RiUpload2Line}
                                                                         disabled={isScanningAadhaarBack}
                                                                         onClick={() => aadhaarBackInputRef.current?.click()}
-                                                                        className="text-xs h-9 px-3.5 rounded-xl flex items-center gap-1.5 font-semibold bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50 w-full sm:w-auto justify-center"
                                                                     >
-                                                                        {isScanningAadhaarBack ? (
-                                                                            <>
-                                                                                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                                                                                <span>{scanProgressAadhaarBack.status || 'Scanning...'}</span>
-                                                                            </>
-                                                                        ) : (
-                                                                            <>
-                                                                                <Upload className="w-3.5 h-3.5 text-emerald-600" />
-                                                                                <span>{aadharBackFileUrl || aadharBackFile ? 'Re-upload Back' : 'Upload Aadhaar Back'}</span>
-                                                                            </>
-                                                                        )}
+                                                                        {isScanningAadhaarBack ? 'Scanning' : (aadharBackFileUrl || aadharBackFile) ? 'Replace' : 'Upload'}
                                                                     </Button>
                                                                 </div>
                                                             </div>
-                                                        </div>
 
-                                                        {/* Consolidated Aadhaar Scan Results Summary Chips */}
-                                                        {scannedAadhaar && (
-                                                            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/60 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-                                                                <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Scanned Name</span>
-                                                                    <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                                                                        {scannedAadhaar.fullName || 'Not detected'}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Scanned DOB</span>
-                                                                    <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                                                                        {formatDisplayDate(scannedAadhaar.dob)}
-                                                                    </span>
-                                                                </div>
-                                                                <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                    <span className="text-slate-400 block text-[9px] uppercase font-bold">Scanned Aadhaar No</span>
-                                                                    <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                                                                        {scannedAadhaar.idNumber || 'Not detected'}
-                                                                    </span>
-                                                                </div>
-                                                                {scannedAadhaar.fatherName && (
-                                                                    <div className="sm:col-span-3 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 flex items-center justify-between">
-                                                                        <span className="text-slate-400 text-[9px] uppercase font-bold">Care of / Father (S/O):</span>
-                                                                        <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono text-[10px]">
-                                                                            {scannedAadhaar.fatherName}
+                                                            {/* Scanned Aadhaar Summary */}
+                                                            {scannedAadhaar && (
+                                                                <div className="rounded-xl border border-separator-border bg-background-inner-default p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                                                    <div className="min-w-0">
+                                                                        <span className="text-caption-2-medium text-text-tertiary block">Name</span>
+                                                                        <span className="text-caption-1-semibold text-text-primary font-mono truncate block">
+                                                                            {scannedAadhaar.fullName || '—'}
                                                                         </span>
                                                                     </div>
-                                                                )}
-                                                                {scannedAadhaar.address && (
-                                                                    <div className="sm:col-span-3 p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                        <span className="text-slate-400 block text-[9px] uppercase font-bold flex items-center justify-between">
-                                                                            <span>Scanned Address (from Back)</span>
-                                                                            {scannedAadhaar.pincode && <span className="text-indigo-600 dark:text-indigo-400 font-mono font-bold">PIN: {scannedAadhaar.pincode}</span>}
-                                                                        </span>
-                                                                        <span className="font-semibold text-slate-800 dark:text-slate-200 text-[10px] leading-relaxed block mt-0.5">
-                                                                            {scannedAadhaar.address}
+                                                                    <div className="min-w-0">
+                                                                        <span className="text-caption-2-medium text-text-tertiary block">DOB</span>
+                                                                        <span className="text-caption-1-semibold text-text-primary font-mono truncate block">
+                                                                            {formatDisplayDate(scannedAadhaar.dob)}
                                                                         </span>
                                                                     </div>
-                                                                )}
-                                                            </div>
-                                                        )}
-
-                                                        {/* 2. PAN Card Upload Box (Placed Directly Below Aadhaar Upload) */}
-                                                        <div className={`p-4 rounded-2xl border transition-all ${
-                                                            scannedPan 
-                                                                ? 'bg-accent-50/50 dark:bg-accent-950/20 border-accent-200/80 dark:border-accent-800/50' 
-                                                                : 'bg-white/70 dark:bg-slate-800/50 border-slate-200/80 dark:border-slate-700/60'
-                                                        }`}>
-                                                            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                                                                <div className="flex items-center gap-3">
-                                                                    <div className="w-10 h-10 rounded-xl bg-accent-100 dark:bg-accent-950/80 text-accent-600 dark:text-accent-400 flex items-center justify-center shrink-0">
-                                                                        <CreditCard className="w-5 h-5" />
+                                                                    <div className="min-w-0">
+                                                                        <span className="text-caption-2-medium text-text-tertiary block">Aadhaar No.</span>
+                                                                        <span className="text-caption-1-semibold text-text-primary font-mono truncate block">
+                                                                            {scannedAadhaar.idNumber || '—'}
+                                                                        </span>
                                                                     </div>
-                                                                    <div>
-                                                                        <div className="flex items-center gap-2">
-                                                                            <span className="text-xs font-bold text-slate-900 dark:text-white">PAN Card Document</span>
-                                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
+                                                                    {scannedAadhaar.fatherName && (
+                                                                        <div className="sm:col-span-3 border-t border-separator-border pt-2 flex items-center justify-between gap-2">
+                                                                            <span className="text-caption-2-medium text-text-tertiary">S/O · Father</span>
+                                                                            <span className="text-caption-1-semibold text-text-primary font-mono">
+                                                                                {scannedAadhaar.fatherName}
+                                                                            </span>
                                                                         </div>
-                                                                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                                                            {panFile ? panFile.name : (panFileUrl ? 'PAN uploaded to vault' : 'Upload photo or PDF of PAN card')}
-                                                                        </p>
-                                                                    </div>
-                                                                </div>
-
-                                                                <div className="flex items-center gap-2 w-full sm:w-auto">
-                                                                    <input 
-                                                                        type="file" 
-                                                                        ref={panInputRef}
-                                                                        accept="image/*,application/pdf" 
-                                                                        onChange={handlePanFileChange} 
-                                                                        className="hidden" 
-                                                                    />
-                                                                    <Button
-                                                                        type="button"
-                                                                        variant="secondary"
-                                                                        disabled={isScanningPan}
-                                                                        onClick={() => panInputRef.current?.click()}
-                                                                        className="text-xs h-9 px-3.5 rounded-xl flex items-center gap-1.5 font-semibold bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 hover:bg-slate-50 w-full sm:w-auto justify-center"
-                                                                    >
-                                                                        {isScanningPan ? (
-                                                                            <>
-                                                                                <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-600 dark:text-accent-400" />
-                                                                                <span>{scanProgressPan.status || 'Scanning...'}</span>
-                                                                            </>
-                                                                        ) : (
-                                                                            <>
-                                                                                <Upload className="w-3.5 h-3.5 text-accent-600 dark:text-accent-400" />
-                                                                                <span>{panFileUrl || panFile ? 'Re-upload PAN' : 'Upload PAN Card'}</span>
-                                                                            </>
-                                                                        )}
-                                                                    </Button>
-                                                                </div>
-                                                            </div>
-
-                                                            {/* PAN Scan Results Summary Chips */}
-                                                            {scannedPan && (
-                                                                <div className="mt-3 pt-3 border-t border-slate-200/60 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-                                                                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                        <span className="text-slate-400 block text-[9px] uppercase font-bold">Scanned Name</span>
-                                                                        <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                                                                            {scannedPan.fullName || 'Not detected'}
-                                                                        </span>
-                                                                    </div>
-                                                                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                        <span className="text-slate-400 block text-[9px] uppercase font-bold">Scanned DOB</span>
-                                                                        <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                                                                            {formatDisplayDate(scannedPan.dob)}
-                                                                        </span>
-                                                                    </div>
-                                                                    <div className="p-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800">
-                                                                        <span className="text-slate-400 block text-[9px] uppercase font-bold">Scanned PAN No</span>
-                                                                        <span className="font-semibold text-slate-800 dark:text-slate-200 font-mono">
-                                                                            {scannedPan.idNumber || 'Not detected'}
-                                                                        </span>
-                                                                    </div>
+                                                                    )}
+                                                                    {scannedAadhaar.address && (
+                                                                        <div className="sm:col-span-3 border-t border-separator-border pt-2">
+                                                                            <div className="flex items-center justify-between gap-2">
+                                                                                <span className="text-caption-2-medium text-text-tertiary">Address</span>
+                                                                                {scannedAadhaar.pincode && (
+                                                                                    <span className="text-caption-1-semibold text-accent-600 font-mono">
+                                                                                        {scannedAadhaar.pincode}
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                            <p className="text-caption-1-regular text-text-secondary mt-0.5">
+                                                                                {scannedAadhaar.address}
+                                                                            </p>
+                                                                        </div>
+                                                                    )}
                                                                 </div>
                                                             )}
+
+                                                            {/* 3. PAN Card */}
+                                                            <div
+                                                                className={cx(
+                                                                    "rounded-xl border px-3.5 py-2.5 bg-background-inner-default shadow-card transition-[border-color] duration-150 space-y-2.5",
+                                                                    (panFile || panFileUrl || scannedPan)
+                                                                        ? "border-accent-500/50"
+                                                                        : "border-separator-border"
+                                                                )}
+                                                            >
+                                                                <div className="flex items-center justify-between gap-3">
+                                                                    <div className="flex min-w-0 items-center gap-3">
+                                                                        <div className={cx(
+                                                                            "flex size-9 shrink-0 items-center justify-center rounded-lg",
+                                                                            (panFile || panFileUrl)
+                                                                                ? "bg-status-lime-background text-status-lime-text"
+                                                                                : "bg-status-yellow-background text-status-yellow-text"
+                                                                        )}>
+                                                                            {isScanningPan ? (
+                                                                                <SpinnerGlyph size="sm" />
+                                                                            ) : (panFile || panFileUrl) ? (
+                                                                                <RiCheckLine className="size-4" aria-hidden />
+                                                                            ) : (
+                                                                                <RiBankCardLine className="size-4" aria-hidden />
+                                                                            )}
+                                                                        </div>
+                                                                        <div className="min-w-0">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <span className="text-body-2-semibold text-text-primary">PAN Card</span>
+                                                                                <span className="text-text-error-primary text-body-2-medium">*</span>
+                                                                                {(panFile || panFileUrl) && !isScanningPan && (
+                                                                                    <Chip variant="caption" color="lime">Uploaded</Chip>
+                                                                                )}
+                                                                            </div>
+                                                                            {(isScanningPan || panFile) && (
+                                                                                <p className="text-caption-1-regular text-text-tertiary truncate">
+                                                                                    {isScanningPan
+                                                                                        ? (scanProgressPan.status || 'Scanning...')
+                                                                                        : panFile?.name}
+                                                                                </p>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                    <div className="shrink-0">
+                                                                        <input
+                                                                            type="file"
+                                                                            ref={panInputRef}
+                                                                            accept="image/*,application/pdf"
+                                                                            onChange={handlePanFileChange}
+                                                                            className="hidden"
+                                                                        />
+                                                                        <Button
+                                                                            type="button"
+                                                                            variant="secondary"
+                                                                            size="small"
+                                                                            leadingIcon={isScanningPan ? undefined : RiUpload2Line}
+                                                                            disabled={isScanningPan}
+                                                                            onClick={() => panInputRef.current?.click()}
+                                                                        >
+                                                                            {isScanningPan ? 'Scanning' : (panFileUrl || panFile) ? 'Replace' : 'Upload'}
+                                                                        </Button>
+                                                                    </div>
+                                                                </div>
+
+                                                                {scannedPan && (
+                                                                    <div className="border-t border-separator-border pt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                                                                        <div className="min-w-0">
+                                                                            <span className="text-caption-2-medium text-text-tertiary block">Name</span>
+                                                                            <span className="text-caption-1-semibold text-text-primary font-mono truncate block">
+                                                                                {scannedPan.fullName || '—'}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="min-w-0">
+                                                                            <span className="text-caption-2-medium text-text-tertiary block">DOB</span>
+                                                                            <span className="text-caption-1-semibold text-text-primary font-mono truncate block">
+                                                                                {formatDisplayDate(scannedPan.dob)}
+                                                                            </span>
+                                                                        </div>
+                                                                        <div className="min-w-0">
+                                                                            <span className="text-caption-2-medium text-text-tertiary block">PAN No.</span>
+                                                                            <span className="text-caption-1-semibold text-text-primary font-mono truncate block">
+                                                                                {scannedPan.idNumber || '—'}
+                                                                            </span>
+                                                                        </div>
+                                                                    </div>
+                                                                )}
+                                                            </div>
                                                         </div>
                                                     </div>
-
-
                                                 </div>
-                                            </div>
-                                        )}
+                                            )}
 
-                                        {/* SECTION 2: Personal & Family Details */}
-                                        {activeSectionIndex === 1 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
+                                            {/* SECTION 2: Personal & Family Details */}
+                                            {activeSectionIndex === 1 && (
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Father's Name</label>
-                                                        <Input type="text" value={fatherName} onChange={(e) => setFatherName(formatCustomerName(e.target.value))} placeholder="Father's Full Name" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Mother's Name</label>
-                                                        <Input type="text" value={motherName} onChange={(e) => setMotherName(formatCustomerName(e.target.value))} placeholder="Mother's Full Name" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <DatePicker
-                                                          label="Date of Birth (DOB)"
-                                                          value={birthday}
-                                                          onChange={(_, dateStr) => setBirthday(dateStr)}
-                                                          captionLayout="dropdown"
-                                                          buttonClassName="h-11 bg-white/70 dark:bg-slate-800/70"
+                                                    <Field label="Father's Name">
+                                                        <FormInput
+                                                            type="text"
+                                                            value={fatherName}
+                                                            onChange={(e) => setFatherName(formatCustomerName(e.target.value))}
+                                                            placeholder="Full name"
                                                         />
-                                                    </div>
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Marital Status</label>
-                                                        <select 
-                                                            value={maritalStatus} 
-                                                            onChange={(e) => setMaritalStatus(e.target.value)} 
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                                                        >
-                                                            <option value="">Select Status...</option>
-                                                            <option value="Single">Single</option>
-                                                            <option value="Married">Married</option>
-                                                            <option value="Divorced">Divorced</option>
-                                                            <option value="Widowed">Widowed</option>
-                                                        </select>
-                                                    </div>
+                                                    <Field label="Mother's Name">
+                                                        <FormInput
+                                                            type="text"
+                                                            value={motherName}
+                                                            onChange={(e) => setMotherName(formatCustomerName(e.target.value))}
+                                                            placeholder="Full name"
+                                                        />
+                                                    </Field>
+
+                                                    <Field label="Date of Birth">
+                                                        <DatePicker
+                                                            value={birthday}
+                                                            onChange={(_, dateStr) => setBirthday(dateStr)}
+                                                            captionLayout="dropdown"
+                                                        />
+                                                    </Field>
+
+                                                    <Field label="Marital Status">
+                                                        <BoardSelect
+                                                            ariaLabel="Marital Status"
+                                                            value={maritalStatus}
+                                                            onChange={setMaritalStatus}
+                                                            options={maritalStatusOptions}
+                                                            placeholder="Select status"
+                                                        />
+                                                    </Field>
 
                                                     {maritalStatus === 'Married' && (
                                                         <>
-                                                            <div className="space-y-1.5">
-                                                                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Spouse Name</label>
-                                                                <Input type="text" value={spouseName} onChange={(e) => setSpouseName(formatCustomerName(e.target.value))} placeholder="Spouse's Full Name" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                            </div>
-                                                            <div className="space-y-1.5">
-                                                                <DatePicker
-                                                                  label="Anniversary Date"
-                                                                  value={anniversary}
-                                                                  onChange={(_, dateStr) => setAnniversary(dateStr)}
-                                                                  captionLayout="dropdown"
-                                                                  buttonClassName="h-11 bg-white/70 dark:bg-slate-800/70"
+                                                            <Field label="Spouse Name">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={spouseName}
+                                                                    onChange={(e) => setSpouseName(formatCustomerName(e.target.value))}
+                                                                    placeholder="Full name"
                                                                 />
-                                                            </div>
+                                                            </Field>
+                                                            <Field label="Anniversary Date">
+                                                                <DatePicker
+                                                                    value={anniversary}
+                                                                    onChange={(_, dateStr) => setAnniversary(dateStr)}
+                                                                    captionLayout="dropdown"
+                                                                />
+                                                            </Field>
                                                         </>
                                                     )}
 
-                                                    <div className="space-y-1.5 md:col-span-2">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Education Qualification</label>
-                                                        <select 
-                                                            value={educationQualification} 
-                                                            onChange={(e) => setEducationQualification(e.target.value)} 
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                                                        >
-                                                            <option value="">Select Qualification...</option>
-                                                            <option value="Undergraduate">Undergraduate / 10+2</option>
-                                                            <option value="Graduate">Graduate</option>
-                                                            <option value="Post Graduate">Post Graduate</option>
-                                                            <option value="Professional">Professional (CA, CS, MBBS, LLB, etc.)</option>
-                                                            <option value="Doctorate">Doctorate / PhD</option>
-                                                            <option value="Others">Others</option>
-                                                        </select>
-                                                    </div>
+                                                    <Field label="Education Qualification" className="md:col-span-2">
+                                                        <BoardSelect
+                                                            ariaLabel="Education Qualification"
+                                                            value={educationQualification}
+                                                            onChange={setEducationQualification}
+                                                            options={educationOptions}
+                                                            placeholder="Select qualification"
+                                                        />
+                                                    </Field>
                                                 </div>
-                                            </div>
-                                        )}
+                                            )}
 
-                                        {/* SECTION 3: Work & Office Details */}
-                                        {activeSectionIndex === 2 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
+                                            {/* SECTION 3: Work & Office Details */}
+                                            {activeSectionIndex === 2 && (
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Income Type</label>
-                                                        <select value={incomeType} onChange={(e) => setIncomeType(e.target.value)} className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
-                                                            <option value="">Select Income Type...</option>
-                                                            <option value="Salary - Government">Salary - Government</option>
-                                                            <option value="Salary - Private">Salary - Private</option>
-                                                            <option value="Business">Business</option>
-                                                            <option value="SEP - Business">SEP - Business</option>
-                                                            <option value="SEP - Government Salary">SEP - Government Salary</option>
-                                                            <option value="SEP - Private Salary">SEP - Private Salary</option>
-                                                            <option value="Others">Others</option>
-                                                        </select>
-                                                    </div>
+                                                    <Field label="Income Type">
+                                                        <BoardSelect
+                                                            ariaLabel="Income Type"
+                                                            value={incomeType}
+                                                            onChange={setIncomeType}
+                                                            options={incomeTypeOptions}
+                                                            placeholder="Select income type"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Name of Company / Firm</label>
-                                                        <Input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Employer or Business Name" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Company / Firm">
+                                                        <FormInput
+                                                            type="text"
+                                                            value={companyName}
+                                                            onChange={(e) => setCompanyName(e.target.value)}
+                                                            placeholder="Employer or business name"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Designation / Role</label>
-                                                        <Input type="text" value={designation} onChange={(e) => setDesignation(e.target.value)} placeholder="e.g. SIG. MAINTAINER - 1" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Designation">
+                                                        <FormInput
+                                                            type="text"
+                                                            value={designation}
+                                                            onChange={(e) => setDesignation(e.target.value)}
+                                                            placeholder="Role / title"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Yearly Income Range (INR)</label>
-                                                        <select value={yearlyIncomeRange} onChange={(e) => setYearlyIncomeRange(e.target.value)} className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
-                                                            <option value="">Select Range...</option>
-                                                            <option value="Below 2.5L">Below 2.5L</option>
-                                                            <option value="2.5L - 5L">2.5L - 5L</option>
-                                                            <option value="5L - 10L">5L - 10L</option>
-                                                            <option value="10L - 20L">10L - 20L</option>
-                                                            <option value="Above 20L">Above 20L</option>
-                                                        </select>
-                                                    </div>
+                                                    <Field label="Yearly Income Range">
+                                                        <BoardSelect
+                                                            ariaLabel="Yearly Income Range"
+                                                            value={yearlyIncomeRange}
+                                                            onChange={setYearlyIncomeRange}
+                                                            options={yearlyIncomeOptions}
+                                                            placeholder="Select range"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Official / Work Email</label>
-                                                        <Input type="email" value={officialEmail} onChange={(e) => setOfficialEmail(e.target.value)} placeholder="name@company.com" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Work Email">
+                                                        <FormInput
+                                                            type="email"
+                                                            value={officialEmail}
+                                                            onChange={(e) => setOfficialEmail(e.target.value)}
+                                                            placeholder="name@company.com"
+                                                            dir="ltr"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Office Landline / Phone No.</label>
-                                                        <Input type="tel" value={officePhone} onChange={(e) => setOfficePhone(e.target.value)} placeholder="0361-XXXXXXX" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Office Phone">
+                                                        <FormInput
+                                                            type="tel"
+                                                            value={officePhone}
+                                                            onChange={(e) => setOfficePhone(e.target.value)}
+                                                            placeholder="0361-XXXXXXX"
+                                                            dir="ltr"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5 md:col-span-2">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Office Address with Pincode</label>
-                                                        <Input type="text" value={officeAddress} onChange={(e) => setOfficeAddress(e.target.value)} placeholder="Full Office / Workplace Address with PIN" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Office Address & PIN" className="md:col-span-2">
+                                                        <FormInput
+                                                            type="text"
+                                                            value={officeAddress}
+                                                            onChange={(e) => setOfficeAddress(e.target.value)}
+                                                            placeholder="Full workplace address with PIN"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5 md:col-span-2">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Office Address Landmark</label>
-                                                        <Input type="text" value={officeLandmark} onChange={(e) => setOfficeLandmark(e.target.value)} placeholder="e.g. Near Water Tank, Tech Park" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Office Landmark" className="md:col-span-2">
+                                                        <FormInput
+                                                            type="text"
+                                                            value={officeLandmark}
+                                                            onChange={(e) => setOfficeLandmark(e.target.value)}
+                                                            placeholder="Nearby landmark"
+                                                        />
+                                                    </Field>
                                                 </div>
-                                            </div>
-                                        )}
+                                            )}
 
-                                        {/* SECTION 4: Addresses & Stay Stability */}
-                                        {activeSectionIndex === 3 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
-                                                
-                                                {/* Step 4 Top Segmented Toggle: Salaried Income vs Business Income */}
-                                                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-slate-50 via-indigo-50/20 to-slate-50 dark:from-slate-800/80 dark:via-indigo-950/20 dark:to-slate-800/80 border border-slate-200/90 dark:border-slate-700/80 shadow-xs space-y-3">
-                                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
-                                                        <div>
-                                                            <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                                                <Briefcase className="w-3.5 h-3.5 text-indigo-500" /> Income Assessment Stream
-                                                            </span>
-                                                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                                Choose profile structure for eligibility and banking workflows
-                                                            </p>
-                                                        </div>
-                                                        <span className="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-slate-200/60 dark:bg-slate-700/60 text-slate-700 dark:text-slate-300 self-start sm:self-auto">
-                                                            {incomeCategory === 'salaried' ? 'Salaried FOIR Engine' : 'Underwriting Pending'}
-                                                        </span>
+                                            {/* SECTION 4: Addresses */}
+                                            {activeSectionIndex === 3 && (
+                                                <div className="space-y-6">
+                                                    {/* Income Stream Switch */}
+                                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-4">
+                                                        <span className="text-body-medium text-text-primary">Income Stream</span>
+                                                        <SegmentedControl
+                                                            aria-label="Income stream"
+                                                            selectedKeys={new Set([incomeCategory])}
+                                                            onSelectionChange={(keys) => {
+                                                                const val = Array.from(keys)[0] as 'salaried' | 'business' | undefined;
+                                                                if (val) handleIncomeCategoryChange(val);
+                                                            }}
+                                                        >
+                                                            <SegmentedControlItem id="salaried">Salaried</SegmentedControlItem>
+                                                            <SegmentedControlItem id="business">Business</SegmentedControlItem>
+                                                        </SegmentedControl>
                                                     </div>
 
-                                                    {/* Segmented Controls */}
-                                                    <div className="grid grid-cols-2 p-1 bg-slate-200/70 dark:bg-slate-900/80 rounded-xl border border-slate-300/60 dark:border-slate-800">
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleIncomeCategoryChange('salaried')}
-                                                            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer select-none ${
-                                                                incomeCategory === 'salaried'
-                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm shadow-slate-300 dark:shadow-none border border-slate-200/80 dark:border-slate-700'
-                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                                            }`}
-                                                        >
-                                                            <Briefcase className="w-3.5 h-3.5" />
-                                                            <span>Salaried Income</span>
-                                                            {incomeCategory === 'salaried' && (
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse ml-0.5"></span>
-                                                            )}
-                                                        </button>
-
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleIncomeCategoryChange('business')}
-                                                            className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-bold transition-all duration-200 cursor-pointer select-none ${
-                                                                incomeCategory === 'business'
-                                                                    ? 'bg-white dark:bg-slate-800 text-amber-600 dark:text-amber-400 shadow-sm shadow-slate-300 dark:shadow-none border border-amber-300/80 dark:border-amber-700/60'
-                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                                                            }`}
-                                                        >
-                                                            <Building2 className="w-3.5 h-3.5" />
-                                                            <span>Business Income</span>
-                                                            {incomeCategory === 'business' && (
-                                                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse ml-0.5"></span>
-                                                            )}
-                                                        </button>
-                                                    </div>
-
-                                                    {/* When Business Income is switched: Banner */}
                                                     {incomeCategory === 'business' && (
-                                                        <div className="p-3.5 rounded-xl bg-amber-500/10 dark:bg-amber-950/30 border border-amber-500/25 dark:border-amber-800/40 space-y-1.5 animate-in fade-in duration-200">
-                                                            <div className="flex items-center gap-2">
-                                                                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                                                                <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                                                                    Business Income: Logic yet to be received from team.
-                                                                </span>
-                                                            </div>
-                                                            <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed font-medium pl-6">
-                                                                Underwriting parameters, GST/ITR assessment models, and business cash-flow ratios are currently being formulated by the risk policy team. You can complete the residential address below and save the customer profile directly.
-                                                            </p>
+                                                        <div className="flex items-center gap-2.5 rounded-xl border border-separator-border bg-status-yellow-background px-3.5 py-2.5 text-status-yellow-text">
+                                                            <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
+                                                            <span className="text-body-2-medium">
+                                                                Business underwriting pending — save directly after completing address.
+                                                            </span>
                                                         </div>
                                                     )}
-                                                </div>
 
-                                                {/* Current Residence Box */}
-                                                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 space-y-3">
-                                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-2">
-                                                        <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                                            <Home className="w-3.5 h-3.5 text-indigo-500" /> Current Residential Address
-                                                        </span>
-                                                        <button
-                                                            type="button"
-                                                            onClick={handlePullCurrentAddressFromAadhaar}
-                                                            className="group inline-flex items-center gap-2 h-9 px-3.5 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-indigo-600 via-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-sm hover:shadow-md hover: active:scale-[0.97] transition-all duration-150 self-start sm:self-auto cursor-pointer select-none"
-                                                            title="Autofill current address & pincode from scanned Aadhaar card"
-                                                        >
-                                                            <span className="w-5 h-5 rounded-lg bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-110 group-hover:rotate-6 transition-all duration-200">
-                                                                <Fingerprint className="w-3.5 h-3.5 stroke-[2.2]" />
-                                                            </span>
-                                                            <span className="tracking-tight">Pull Address from Aadhaar</span>
-                                                        </button>
-                                                    </div>
+                                                    {/* Current Residence */}
+                                                    <div className="space-y-4">
+                                                        <SectionHeading
+                                                            title="Current Address"
+                                                            icon={RiHome4Line}
+                                                            accent="teal"
+                                                            trailing={
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="secondary"
+                                                                    size="small"
+                                                                    leadingIcon={RiFingerprintLine}
+                                                                    onClick={handlePullCurrentAddressFromAadhaar}
+                                                                >
+                                                                    Pull from Aadhaar
+                                                                </Button>
+                                                            }
+                                                        />
 
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Residence Ownership</label>
-                                                            <select value={residenceType} onChange={(e) => setResidenceType(e.target.value)} className="w-full h-10 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
-                                                                <option value="">Select Ownership...</option>
-                                                                <option value="Owned">Owned</option>
-                                                                <option value="Rented">Rented</option>
-                                                                <option value="CO-PROVIDED">Company Provided</option>
-                                                                <option value="Parental">Parental / Family</option>
-                                                                <option value="Others">Others</option>
-                                                            </select>
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Current Address Landmark</label>
-                                                            <Input type="text" value={currentAddressLandmark} onChange={(e) => setCurrentAddressLandmark(e.target.value)} placeholder="e.g. Near Water Tank" className="h-10" />
-                                                        </div>
-
-                                                        <div className="space-y-1.5 md:col-span-2">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>Street Address / House No.</span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                            </label>
-                                                            <Input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House No, Road, Locality" required className="h-10" />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>Pincode</span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Auto-fills District & State</span>
-                                                            </label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={pincode} 
-                                                                onChange={(e) => handlePincodeChange(e.target.value)} 
-                                                                placeholder="e.g. 781354" 
-                                                                maxLength={6} 
-                                                                required 
-                                                                className="h-10 font-mono" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>City / Town</span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                            </label>
-                                                            <Input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="City / Town" required className="h-10" />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>District</span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                            </label>
-                                                            <Input type="text" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder="District" required className="h-10" />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>State</span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                            </label>
-                                                            <Input type="text" value={state} onChange={(e) => setState(e.target.value)} placeholder="State" required className="h-10" />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Years in Current Residence</label>
-                                                            <Input type="text" value={yearsInCurrentResidence} onChange={(e) => setYearsInCurrentResidence(e.target.value)} placeholder="e.g. 5 Years" className="h-10" />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Years in Current City</label>
-                                                            <Input type="text" value={yearsInCurrentCity} onChange={(e) => setYearsInCurrentCity(e.target.value)} placeholder="e.g. 10 Years" className="h-10" />
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Current Address Proof Document Box */}
-                                                    <div className="mt-3 pt-3 border-t border-slate-200/60 dark:border-slate-700/60 space-y-2">
-                                                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                                            <div>
-                                                                <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                                                                    <FileCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                                    <span>Proof of Current Address</span>
-                                                                </label>
-                                                                <p className="text-[11px] text-slate-400">Electricity bill, Rent agreement, Gas connection, Voter ID, Aadhaar, etc.</p>
-                                                            </div>
-                                                            <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-indigo-600 dark:text-indigo-400 select-none">
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={hasCurrentAddressProof}
-                                                                    onChange={(e) => setHasCurrentAddressProof(e.target.checked)}
-                                                                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                            <Field label="Ownership">
+                                                                <BoardSelect
+                                                                    ariaLabel="Residence Ownership"
+                                                                    value={residenceType}
+                                                                    onChange={setResidenceType}
+                                                                    options={residenceOwnershipOptions}
+                                                                    placeholder="Select ownership"
                                                                 />
-                                                                <span>Customer has proof</span>
-                                                            </label>
+                                                            </Field>
+
+                                                            <Field label="Landmark">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={currentAddressLandmark}
+                                                                    onChange={(e) => setCurrentAddressLandmark(e.target.value)}
+                                                                    placeholder="Nearby landmark"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Street / House No." required className="md:col-span-2">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={address}
+                                                                    onChange={(e) => setAddress(e.target.value)}
+                                                                    placeholder="House no., road, locality"
+                                                                    required
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Pincode" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={pincode}
+                                                                    onChange={(e) => handlePincodeChange(e.target.value)}
+                                                                    placeholder="781001"
+                                                                    maxLength={6}
+                                                                    required
+                                                                    dir="ltr"
+                                                                    mono
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="City / Town" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={city}
+                                                                    onChange={(e) => setCity(e.target.value)}
+                                                                    placeholder="City / town"
+                                                                    required
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="District" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={district}
+                                                                    onChange={(e) => setDistrict(e.target.value)}
+                                                                    placeholder="District"
+                                                                    required
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="State" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={state}
+                                                                    onChange={(e) => setState(e.target.value)}
+                                                                    placeholder="State"
+                                                                    required
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Years at Residence">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={yearsInCurrentResidence}
+                                                                    onChange={(e) => setYearsInCurrentResidence(e.target.value)}
+                                                                    placeholder="e.g. 5 Years"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Years in City">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={yearsInCurrentCity}
+                                                                    onChange={(e) => setYearsInCurrentCity(e.target.value)}
+                                                                    placeholder="e.g. 10 Years"
+                                                                />
+                                                            </Field>
                                                         </div>
 
-                                                        {hasCurrentAddressProof && (
-                                                            <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-3">
-                                                                <div className="relative">
+                                                        {/* Address Proof */}
+                                                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-3">
+                                                            <Checkbox
+                                                                size="sm"
+                                                                isSelected={hasCurrentAddressProof}
+                                                                onChange={(selected) => setHasCurrentAddressProof(selected)}
+                                                            >
+                                                                Current address proof available
+                                                            </Checkbox>
+
+                                                            {hasCurrentAddressProof && (
+                                                                <div className="flex items-center gap-2">
                                                                     <input
                                                                         type="file"
                                                                         accept="image/*,.pdf"
@@ -3444,318 +3502,267 @@ export default function CustomerDataEntryPage() {
                                                                         className="hidden"
                                                                         onChange={handleAddressProofUpload}
                                                                     />
-                                                                    <button
+                                                                    {currentAddressProofUrl && (
+                                                                        <a
+                                                                            href={currentAddressProofUrl}
+                                                                            target="_blank"
+                                                                            rel="noreferrer"
+                                                                            className="text-caption-1-semibold text-accent-600 hover:underline"
+                                                                        >
+                                                                            View file
+                                                                        </a>
+                                                                    )}
+                                                                    <Button
                                                                         type="button"
+                                                                        variant="secondary"
+                                                                        size="small"
+                                                                        leadingIcon={isUploadingAddressProof ? undefined : RiUpload2Line}
                                                                         disabled={isUploadingAddressProof}
                                                                         onClick={() => document.getElementById('current-address-proof-file')?.click()}
-                                                                        className="group inline-flex items-center gap-2 h-9 px-3.5 rounded-xl font-semibold text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 border border-slate-200/90 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-2xs hover:shadow-xs active:scale-[0.97] transition-all cursor-pointer select-none disabled:opacity-50 disabled:pointer-events-none"
                                                                     >
-                                                                        <span className="w-5 h-5 rounded-lg bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-100/80 dark:border-indigo-900 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                                                                            {isUploadingAddressProof ? (
-                                                                                <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />
-                                                                            ) : (
-                                                                                <FileUp className="w-3.5 h-3.5 stroke-[2.2]" />
-                                                                            )}
-                                                                        </span>
-                                                                        <span>{isUploadingAddressProof ? 'Uploading...' : currentAddressProofUrl ? 'Re-upload Address Proof' : 'Upload Address Proof'}</span>
-                                                                    </button>
+                                                                        {isUploadingAddressProof ? 'Uploading...' : currentAddressProofUrl ? 'Replace' : 'Upload Proof'}
+                                                                    </Button>
                                                                 </div>
-
-                                                                {currentAddressProofUrl && (
-                                                                    <a
-                                                                        href={currentAddressProofUrl}
-                                                                        target="_blank"
-                                                                        rel="noreferrer"
-                                                                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                                                                    >
-                                                                        <FileCheck className="w-3.5 h-3.5" />
-                                                                        <span>✓ Proof Uploaded (View Document)</span>
-                                                                    </a>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                {/* Permanent Address Box */}
-                                                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 space-y-3">
-                                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-2">
-                                                        <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                                            <Home className="w-3.5 h-3.5 text-indigo-500" /> Permanent Address
-                                                        </span>
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <label className="flex items-center gap-1.5 cursor-pointer text-xs font-medium text-indigo-600 dark:text-indigo-400 select-none mr-2">
-                                                                <input 
-                                                                    type="checkbox" 
-                                                                    checked={isSameAsCurrentAddress} 
-                                                                    onChange={(e) => handleSameAddressToggle(e.target.checked)}
-                                                                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 cursor-pointer"
-                                                                />
-                                                                <span>Same as Current Address</span>
-                                                            </label>
-
-                                                            <button
-                                                                type="button"
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onClick={handlePullPermanentAddressFromAadhaar}
-                                                                className="group inline-flex items-center gap-2 h-9 px-3.5 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-indigo-600 via-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 shadow-sm hover:shadow-md hover: active:scale-[0.97] transition-all duration-150 self-start sm:self-auto cursor-pointer select-none disabled:opacity-40 disabled:pointer-events-none disabled:shadow-none"
-                                                                title="Autofill permanent address from scanned Aadhaar card"
-                                                            >
-                                                                <span className="w-5 h-5 rounded-lg bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-110 group-hover:rotate-6 transition-all duration-200">
-                                                                    <Fingerprint className="w-3.5 h-3.5 stroke-[2.2]" />
-                                                                </span>
-                                                                <span className="tracking-tight">Pull Address from Aadhaar</span>
-                                                            </button>
-                                                        </div>
-                                                    </div>
-
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                        <div className="space-y-1.5 md:col-span-2">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Street Address / House No.</label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={permanentStreet} 
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onChange={(e) => {
-                                                                    setPermanentStreet(e.target.value);
-                                                                    setPermanentAddress(e.target.value);
-                                                                }} 
-                                                                placeholder="Permanent Street / Village / Locality" 
-                                                                className="h-10 disabled:opacity-60 bg-white dark:bg-slate-800" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>Pincode</span>
-                                                                <span className="text-[10px] text-slate-400 font-normal">Auto-fills District & State</span>
-                                                            </label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={permanentPincode} 
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onChange={(e) => handlePermanentPincodeChange(e.target.value)} 
-                                                                placeholder="e.g. 781354" 
-                                                                maxLength={6}
-                                                                className="h-10 disabled:opacity-60 font-mono bg-white dark:bg-slate-800" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">City / Town</label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={permanentCity} 
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onChange={(e) => setPermanentCity(e.target.value)} 
-                                                                placeholder="City / Town" 
-                                                                className="h-10 disabled:opacity-60 bg-white dark:bg-slate-800" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">District</label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={permanentDistrict} 
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onChange={(e) => setPermanentDistrict(e.target.value)} 
-                                                                placeholder="District" 
-                                                                className="h-10 disabled:opacity-60 bg-white dark:bg-slate-800" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">State</label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={permanentState} 
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onChange={(e) => setPermanentState(e.target.value)} 
-                                                                placeholder="State" 
-                                                                className="h-10 disabled:opacity-60 bg-white dark:bg-slate-800" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Permanent Address Landmark</label>
-                                                            <Input 
-                                                                type="text" 
-                                                                value={permanentAddressLandmark} 
-                                                                disabled={isSameAsCurrentAddress}
-                                                                onChange={(e) => setPermanentAddressLandmark(e.target.value)} 
-                                                                placeholder="Permanent Landmark" 
-                                                                className="h-10 disabled:opacity-60 bg-white dark:bg-slate-800" 
-                                                            />
-                                                        </div>
-
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Permanent / Alt Mobile No.</label>
-                                                            <Input type="tel" value={permanentPhone} onChange={(e) => setPermanentPhone(e.target.value)} placeholder="Alternative Contact Number" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Step 4 Form Download Banner */}
-                                                    <div className="p-4 rounded-2xl bg-gradient-to-r from-accent-50/80 via-accent-100/40 to-slate-50 dark:from-slate-800/80 dark:via-accent-950/30 dark:to-slate-800/80 border border-accent-200/80 dark:border-accent-900/40 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-4">
-                                                        <div className="flex items-start gap-3">
-                                                            <div className="w-9 h-9 rounded-xl bg-accent-600/10 dark:bg-accent-500/20 text-accent-600 dark:text-accent-400 flex items-center justify-center shrink-0">
-                                                                <FileDown className="w-5 h-5 stroke-[2.2]" />
-                                                            </div>
-                                                            <div>
-                                                                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                                                                    <span>Download Completed Application Form</span>
-                                                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-accent-100 dark:bg-accent-900/50 text-accent-700 dark:text-accent-300">Word & PDF</span>
-                                                                </h4>
-                                                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                                    Need an offline copy or physical signature before proceeding? Download the filled application now.
-                                                                </p>
-                                                            </div>
-                                                        </div>
-                                                        <div className="flex items-center gap-2 shrink-0">
-                                                            <button
-                                                                type="button"
-                                                                disabled={isExportingDocx}
-                                                                onClick={handleDownloadDocx}
-                                                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-accent-400 hover:text-accent-600 transition-all cursor-pointer disabled:opacity-50"
-                                                                title="Download Word Document (.docx)"
-                                                            >
-                                                                {isExportingDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-600" /> : <FileText className="w-3.5 h-3.5 text-accent-600" />}
-                                                                <span>Word (.docx)</span>
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                disabled={isExportingPdf}
-                                                                onClick={handleDownloadPdf}
-                                                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-rose-400 hover:text-rose-600 transition-all cursor-pointer disabled:opacity-50"
-                                                                title="Download / Print PDF"
-                                                            >
-                                                                {isExportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" /> : <Printer className="w-3.5 h-3.5 text-rose-600" />}
-                                                                <span>Download PDF</span>
-                                                            </button>
-                                                        </div>
-                                                    </div>
-
-                                                </div>
-
-                                            </div>
-                                        )}
-
-                                        {/* SECTION 5: Banking Details */}
-                                        {activeSectionIndex === 4 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
-                                                
-                                                {/* Notice for Business Income applicants */}
-                                                {incomeCategory === 'business' && (
-                                                    <div className="p-4 rounded-2xl bg-amber-500/10 dark:bg-amber-950/30 border border-amber-500/25 dark:border-amber-800/40 space-y-2">
-                                                        <div className="flex items-center gap-2">
-                                                            <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                                                            <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                                                                Business Income Selected: Logic yet to be received from team.
-                                                            </span>
-                                                        </div>
-                                                        <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed font-medium pl-6">
-                                                            Salary account and salary slips are intended for salaried employees. Business banking, GST turnover statements, and ITR schedules underwriting guidelines are pending from the team.
-                                                        </p>
-                                                    </div>
-                                                )}
-
-                                                {/* Salary Account Details */}
-                                                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 space-y-3">
-                                                    <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                                        <Landmark className="w-3.5 h-3.5 text-indigo-500" /> Salary Account Banking Details
-                                                    </span>
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Bank Name</label>
-                                                            <select
-                                                                value={salaryBankName}
-                                                                onChange={(e) => setSalaryBankName(e.target.value)}
-                                                                className="w-full h-10 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                                                            >
-                                                                <option value="">Select Bank / Financial Institution...</option>
-                                                                {BANK_OPTIONS.map(bank => (
-                                                                    <option key={bank} value={bank}>{bank}</option>
-                                                                ))}
-                                                            </select>
-                                                            {salaryBankName === 'Other Bank / NBFC' && (
-                                                                <Input
-                                                                    type="text"
-                                                                    value={customBankName}
-                                                                    onChange={(e) => setCustomBankName(e.target.value)}
-                                                                    placeholder="Specify Bank or NBFC Name"
-                                                                    className="h-10 mt-1.5 bg-white dark:bg-slate-800"
-                                                                />
                                                             )}
                                                         </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Bank Account Number</label>
-                                                            <Input type="text" value={salaryAccountNumber} onChange={(e) => setSalaryAccountNumber(e.target.value)} placeholder="Account No." className="h-10 font-mono bg-white dark:bg-slate-800" />
+                                                    </div>
+
+                                                    {/* Permanent Address */}
+                                                    <div className="space-y-4 border-t border-separator-border pt-5">
+                                                        <SectionHeading
+                                                            title="Permanent Address"
+                                                            icon={RiHome4Line}
+                                                            accent="amber"
+                                                            trailing={
+                                                                <>
+                                                                    <Checkbox
+                                                                        size="sm"
+                                                                        isSelected={isSameAsCurrentAddress}
+                                                                        onChange={(selected) => handleSameAddressToggle(selected)}
+                                                                    >
+                                                                        Same as current
+                                                                    </Checkbox>
+                                                                    <Button
+                                                                        type="button"
+                                                                        variant="secondary"
+                                                                        size="small"
+                                                                        leadingIcon={RiFingerprintLine}
+                                                                        disabled={isSameAsCurrentAddress}
+                                                                        onClick={handlePullPermanentAddressFromAadhaar}
+                                                                    >
+                                                                        Pull from Aadhaar
+                                                                    </Button>
+                                                                </>
+                                                            }
+                                                        />
+
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                            <Field label="Street / House No." className="md:col-span-2">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={permanentStreet}
+                                                                    disabled={isSameAsCurrentAddress}
+                                                                    onChange={(e) => {
+                                                                        setPermanentStreet(e.target.value);
+                                                                        setPermanentAddress(e.target.value);
+                                                                    }}
+                                                                    placeholder="Street, village, locality"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Pincode">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={permanentPincode}
+                                                                    disabled={isSameAsCurrentAddress}
+                                                                    onChange={(e) => handlePermanentPincodeChange(e.target.value)}
+                                                                    placeholder="781001"
+                                                                    maxLength={6}
+                                                                    dir="ltr"
+                                                                    mono
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="City / Town">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={permanentCity}
+                                                                    disabled={isSameAsCurrentAddress}
+                                                                    onChange={(e) => setPermanentCity(e.target.value)}
+                                                                    placeholder="City / town"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="District">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={permanentDistrict}
+                                                                    disabled={isSameAsCurrentAddress}
+                                                                    onChange={(e) => setPermanentDistrict(e.target.value)}
+                                                                    placeholder="District"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="State">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={permanentState}
+                                                                    disabled={isSameAsCurrentAddress}
+                                                                    onChange={(e) => setPermanentState(e.target.value)}
+                                                                    placeholder="State"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Landmark">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={permanentAddressLandmark}
+                                                                    disabled={isSameAsCurrentAddress}
+                                                                    onChange={(e) => setPermanentAddressLandmark(e.target.value)}
+                                                                    placeholder="Nearby landmark"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Alternate Phone">
+                                                                <FormInput
+                                                                    type="tel"
+                                                                    value={permanentPhone}
+                                                                    onChange={(e) => setPermanentPhone(e.target.value)}
+                                                                    placeholder="Alternate mobile"
+                                                                    dir="ltr"
+                                                                />
+                                                            </Field>
                                                         </div>
                                                     </div>
 
-
+                                                    {/* Compact Form Export Strip */}
+                                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-secondary-default px-4 py-3">
+                                                        <span className="text-body-2-medium text-text-secondary">Application Copy</span>
+                                                        <div className="flex items-center gap-2">
+                                                            <Button
+                                                                type="button"
+                                                                variant="secondary"
+                                                                size="small"
+                                                                leadingIcon={isExportingDocx ? undefined : RiFileTextLine}
+                                                                disabled={isExportingDocx}
+                                                                onClick={handleDownloadDocx}
+                                                            >
+                                                                {isExportingDocx ? 'Exporting...' : 'Word (.docx)'}
+                                                            </Button>
+                                                            <Button
+                                                                type="button"
+                                                                variant="secondary"
+                                                                size="small"
+                                                                leadingIcon={isExportingPdf ? undefined : RiPrinterLine}
+                                                                disabled={isExportingPdf}
+                                                                onClick={handleDownloadPdf}
+                                                            >
+                                                                {isExportingPdf ? 'Exporting...' : 'PDF'}
+                                                            </Button>
+                                                        </div>
+                                                    </div>
                                                 </div>
+                                            )}
 
-                                                {/* Salary Slips Upload (Last 3 Months) */}
-                                                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 space-y-3">
-                                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700/60 pb-2.5">
-                                                        <div>
-                                                            <span className="text-xs font-bold text-slate-900 dark:text-white uppercase tracking-wider flex items-center gap-1.5">
-                                                                <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-500" />
-                                                                Last 3 Months Salary Slips / Statement
+                                            {/* SECTION 5: Banking & References */}
+                                            {activeSectionIndex === 4 && (
+                                                <div className="space-y-6">
+                                                    {incomeCategory === 'business' && (
+                                                        <div className="flex items-center gap-2.5 rounded-xl border border-separator-border bg-status-yellow-background px-3.5 py-2.5 text-status-yellow-text">
+                                                            <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
+                                                            <span className="text-body-2-medium">
+                                                                Business underwriting pending.
                                                             </span>
-                                                            <p className="text-[11px] text-slate-400">Upload slips to auto-extract Net Salary via OCR scanner</p>
                                                         </div>
+                                                    )}
 
-                                                        {/* Mode Switcher */}
-                                                        <div className="inline-flex rounded-lg p-0.5 bg-slate-200/70 dark:bg-slate-700/70 self-start sm:self-auto">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setSalarySlipMode('individual')}
-                                                                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
-                                                                    salarySlipMode === 'individual'
-                                                                        ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                                                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                }`}
-                                                            >
-                                                                3 Separate Slips
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => setSalarySlipMode('combined')}
-                                                                className={`px-2.5 py-1 text-xs font-semibold rounded-md transition-all ${
-                                                                    salarySlipMode === 'combined'
-                                                                        ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
-                                                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                }`}
-                                                            >
-                                                                1 Combined Statement
-                                                            </button>
+                                                    {/* Salary Account */}
+                                                    <div className="space-y-4">
+                                                        <SectionHeading title="Salary Account" icon={RiBankLine} accent="teal" />
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                            <Field label="Bank Name">
+                                                                <BankSelect
+                                                                    ariaLabel="Salary Bank Name"
+                                                                    value={salaryBankName}
+                                                                    onChange={setSalaryBankName}
+                                                                    banks={BANK_OPTIONS}
+                                                                    placeholder="Select bank / NBFC"
+                                                                    emptyLabel="None"
+                                                                />
+                                                                {salaryBankName === 'Other Bank / NBFC' && (
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={customBankName}
+                                                                        onChange={(e) => setCustomBankName(e.target.value)}
+                                                                        placeholder="Bank or NBFC name"
+                                                                        className="mt-2"
+                                                                    />
+                                                                )}
+                                                            </Field>
+
+                                                            <Field label="Account Number">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={salaryAccountNumber}
+                                                                    onChange={(e) => setSalaryAccountNumber(e.target.value)}
+                                                                    placeholder="Account no."
+                                                                    dir="ltr"
+                                                                    mono
+                                                                />
+                                                            </Field>
                                                         </div>
                                                     </div>
 
-                                                    {salarySlipMode === 'individual' ? (
-                                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                                                            {salarySlips.map((slip, idx) => (
-                                                                <div key={slip.id} className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-2">
-                                                                    <div className="flex items-center justify-between">
-                                                                        <span className="text-[10px] font-bold text-slate-400 uppercase">Slip #{idx + 1}</span>
-                                                                        <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-semibold">{slip.monthYear}</span>
-                                                                    </div>
-                                                                    <div className="space-y-1">
-                                                                        <label className="text-[10px] font-medium text-slate-500 uppercase">Month & Year</label>
-                                                                        <Input
+                                                    {/* Salary Slips */}
+                                                    <div className="space-y-4 border-t border-separator-border pt-5">
+                                                        <SectionHeading
+                                                            title="Salary Slips"
+                                                            icon={RiFileList3Line}
+                                                            accent="amber"
+                                                            trailing={
+                                                                <SegmentedControl
+                                                                    aria-label="Salary slip mode"
+                                                                    selectedKeys={new Set([salarySlipMode])}
+                                                                    onSelectionChange={(keys) => {
+                                                                        const val = Array.from(keys)[0] as 'individual' | 'combined' | undefined;
+                                                                        if (val) setSalarySlipMode(val);
+                                                                    }}
+                                                                >
+                                                                    <SegmentedControlItem id="individual">3 Slips</SegmentedControlItem>
+                                                                    <SegmentedControlItem id="combined">Combined</SegmentedControlItem>
+                                                                </SegmentedControl>
+                                                            }
+                                                        />
+
+                                                        {salarySlipMode === 'individual' ? (
+                                                            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                                                                {salarySlips.map((slip, idx) => (
+                                                                    <div
+                                                                        key={slip.id}
+                                                                        className="rounded-2xl border border-separator-border bg-background-secondary-default p-3.5 space-y-2.5"
+                                                                    >
+                                                                        <div className="flex items-center justify-between gap-2">
+                                                                            <span className="text-caption-1-semibold text-text-secondary">
+                                                                                Slip {idx + 1}
+                                                                            </span>
+                                                                            {slip.detectedSalary && (
+                                                                                <Chip variant="caption" color="lime" className="font-mono">
+                                                                                    ₹{slip.detectedSalary.toLocaleString('en-IN')}
+                                                                                </Chip>
+                                                                            )}
+                                                                        </div>
+
+                                                                        <FormInput
                                                                             type="text"
                                                                             value={slip.monthYear}
                                                                             onChange={(e) => {
                                                                                 const val = e.target.value;
                                                                                 setSalarySlips(prev => prev.map((s, i) => i === idx ? { ...s, monthYear: val } : s));
                                                                             }}
-                                                                            placeholder={`e.g. Month ${idx + 1}`}
-                                                                            className="h-8 text-xs bg-slate-50 dark:bg-slate-800"
+                                                                            placeholder={`Month ${idx + 1}`}
+                                                                            className="h-9 text-body-2-regular"
                                                                         />
-                                                                    </div>
-                                                                    <div className="relative">
+
                                                                         <input
                                                                             type="file"
                                                                             accept="image/*,.pdf"
@@ -3763,1465 +3770,1151 @@ export default function CustomerDataEntryPage() {
                                                                             className="hidden"
                                                                             onChange={(e) => handleSalarySlipUpload(idx, e)}
                                                                         />
+
+                                                                        <div className="flex flex-col gap-1.5">
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="secondary"
+                                                                                size="small"
+                                                                                leadingIcon={RiUpload2Line}
+                                                                                onClick={() => document.getElementById(`salary-slip-${idx}`)?.click()}
+                                                                                className="w-full"
+                                                                            >
+                                                                                <span className="truncate">
+                                                                                    {slip.file ? slip.file.name : (slip.fileUrl ? 'Replace' : 'Upload')}
+                                                                                </span>
+                                                                            </Button>
+
+                                                                            {(slip.file || slip.fileUrl) && (
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    variant="primary"
+                                                                                    size="small"
+                                                                                    disabled={slip.isScanning || !slip.file}
+                                                                                    onClick={() => handleScanSalarySlip(idx)}
+                                                                                    className="w-full"
+                                                                                >
+                                                                                    {slip.isScanning ? 'Scanning...' : 'Scan Salary'}
+                                                                                </Button>
+                                                                            )}
+
+                                                                            {slip.detectedSalary && (
+                                                                                <Button
+                                                                                    type="button"
+                                                                                    variant="ghost"
+                                                                                    size="xs"
+                                                                                    onClick={() => setMonthlySalary(String(slip.detectedSalary))}
+                                                                                    className="w-full"
+                                                                                >
+                                                                                    Apply to Eligibility
+                                                                                </Button>
+                                                                            )}
+                                                                        </div>
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        ) : (
+                                                            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-3">
+                                                                <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                                                                    <Field label="Statement Label" className="flex-1">
+                                                                        <FormInput
+                                                                            type="text"
+                                                                            value={combinedSlip.monthYear}
+                                                                            onChange={(e) => setCombinedSlip(prev => ({ ...prev, monthYear: e.target.value }))}
+                                                                            placeholder="Last 3 months statement"
+                                                                        />
+                                                                    </Field>
+                                                                    <div className="flex items-center gap-2 shrink-0">
+                                                                        <input
+                                                                            type="file"
+                                                                            accept="image/*,.pdf"
+                                                                            id="combined-salary-statement"
+                                                                            className="hidden"
+                                                                            onChange={handleCombinedSlipUpload}
+                                                                        />
                                                                         <Button
                                                                             type="button"
                                                                             variant="secondary"
-                                                                            onClick={() => document.getElementById(`salary-slip-${idx}`)?.click()}
-                                                                            className="w-full h-8 text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 flex items-center justify-center gap-1.5"
+                                                                            size="medium"
+                                                                            leadingIcon={RiUpload2Line}
+                                                                            onClick={() => document.getElementById('combined-salary-statement')?.click()}
                                                                         >
-                                                                            <Paperclip className="w-3.5 h-3.5" />
-                                                                            <span className="truncate">{slip.file ? slip.file.name : (slip.fileUrl ? 'Change Slip' : 'Upload Slip')}</span>
+                                                                            <span className="max-w-[160px] truncate">
+                                                                                {combinedSlip.file ? combinedSlip.file.name : (combinedSlip.fileUrl ? 'Replace' : 'Upload')}
+                                                                            </span>
+                                                                        </Button>
+                                                                        {combinedSlip.file && (
+                                                                            <Button
+                                                                                type="button"
+                                                                                variant="primary"
+                                                                                size="medium"
+                                                                                disabled={combinedSlip.isScanning}
+                                                                                onClick={handleScanCombinedSlip}
+                                                                            >
+                                                                                {combinedSlip.isScanning ? 'Scanning...' : 'Scan'}
+                                                                            </Button>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+
+                                                                {combinedSlip.detectedSalary && (
+                                                                    <div className="flex items-center justify-between gap-3 rounded-xl border border-separator-border bg-background-primary-default px-3.5 py-2.5">
+                                                                        <div className="flex items-center gap-2">
+                                                                            <Chip variant="caption" color="lime">Detected</Chip>
+                                                                            <span className="font-mono text-body-medium text-text-primary tabular-nums">
+                                                                                ₹{combinedSlip.detectedSalary.toLocaleString('en-IN')}
+                                                                            </span>
+                                                                        </div>
+                                                                        <Button
+                                                                            type="button"
+                                                                            variant="secondary"
+                                                                            size="small"
+                                                                            onClick={() => setMonthlySalary(String(combinedSlip.detectedSalary))}
+                                                                        >
+                                                                            Apply to Eligibility
                                                                         </Button>
                                                                     </div>
-                                                                    {(slip.file || slip.fileUrl) && (
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={slip.isScanning || !slip.file}
-                                                                            onClick={() => handleScanSalarySlip(idx)}
-                                                                            className="group w-full h-8 px-2.5 rounded-xl font-bold text-xs text-white bg-indigo-600 hover:bg-indigo-500 shadow-sm active:scale-[0.97] transition-all flex items-center justify-center gap-1.5 disabled:opacity-40 disabled:pointer-events-none disabled:shadow-none cursor-pointer select-none"
-                                                                        >
-                                                                            <span className="w-4.5 h-4.5 rounded-md bg-white/20 flex items-center justify-center shrink-0">
-                                                                                {slip.isScanning ? (
-                                                                                    <Loader2 className="w-2.5 h-2.5 animate-spin text-white" />
-                                                                                ) : (
-                                                                                    <Sparkles className="w-2.5 h-2.5 fill-white/20" />
-                                                                                )}
-                                                                            </span>
-                                                                            <span>{slip.isScanning ? 'Scanning...' : 'Scan with OCR'}</span>
-                                                                        </button>
-                                                                    )}
-                                                                    {slip.detectedSalary && (
-                                                                        <div className="p-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 text-[10px] space-y-1">
-                                                                            <div className="flex items-center justify-between text-emerald-800 dark:text-emerald-300 font-bold font-mono">
-                                                                                <span>Detected:</span>
-                                                                                <span>₹{slip.detectedSalary.toLocaleString('en-IN')}</span>
-                                                                            </div>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => setMonthlySalary(String(slip.detectedSalary))}
-                                                                                className="w-full text-center py-1 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-500 transition-colors"
-                                                                            >
-                                                                                Apply to Step 6 Income
-                                                                            </button>
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-                                                            ))}
-                                                        </div>
-                                                    ) : (
-                                                        <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 space-y-3">
-                                                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                                                                <div className="space-y-1 flex-1">
-                                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase">Statement Description</label>
-                                                                    <Input
-                                                                        type="text"
-                                                                        value={combinedSlip.monthYear}
-                                                                        onChange={(e) => setCombinedSlip(prev => ({ ...prev, monthYear: e.target.value }))}
-                                                                        placeholder="e.g. Last 3 Months Combined Statement"
-                                                                        className="h-9 text-xs"
-                                                                    />
-                                                                </div>
-                                                                <div className="flex items-center gap-2 pt-2 sm:pt-4">
-                                                                    <input
-                                                                        type="file"
-                                                                        accept="image/*,.pdf"
-                                                                        id="combined-salary-statement"
-                                                                        className="hidden"
-                                                                        onChange={handleCombinedSlipUpload}
-                                                                    />
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => document.getElementById('combined-salary-statement')?.click()}
-                                                                        className="group inline-flex items-center gap-2 h-9 px-3.5 rounded-xl font-semibold text-xs text-slate-800 dark:text-slate-100 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 border border-slate-200/90 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-2xs hover:shadow-xs active:scale-[0.97] transition-all cursor-pointer select-none"
-                                                                    >
-                                                                        <span className="w-5 h-5 rounded-lg bg-indigo-50 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 border border-indigo-100/80 dark:border-indigo-900 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                                                                            <UploadCloud className="w-3.5 h-3.5 stroke-[2.2]" />
-                                                                        </span>
-                                                                        <span className="truncate max-w-[180px]">{combinedSlip.file ? combinedSlip.file.name : (combinedSlip.fileUrl ? 'Change Statement' : 'Upload Combined Statement')}</span>
-                                                                    </button>
-                                                                    {combinedSlip.file && (
-                                                                        <button
-                                                                            type="button"
-                                                                            disabled={combinedSlip.isScanning}
-                                                                            onClick={handleScanCombinedSlip}
-                                                                            className="group inline-flex items-center gap-2 h-9 px-4 rounded-xl font-bold text-xs text-white bg-indigo-600 hover:bg-indigo-500 shadow-sm active:scale-[0.97] transition-all cursor-pointer select-none disabled:opacity-40 disabled:pointer-events-none"
-                                                                        >
-                                                                            <span className="w-5 h-5 rounded-lg bg-white/20 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
-                                                                                {combinedSlip.isScanning ? (
-                                                                                    <Loader2 className="w-3 h-3 animate-spin text-white" />
-                                                                                ) : (
-                                                                                    <Sparkles className="w-3 h-3 fill-white/20" />
-                                                                                )}
-                                                                            </span>
-                                                                            <span>{combinedSlip.isScanning ? 'Scanning...' : 'Scan with OCR'}</span>
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-                                                            </div>
-                                                            {combinedSlip.detectedSalary && (
-                                                                <div className="p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/50 flex items-center justify-between text-xs">
-                                                                    <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-bold font-mono">
-                                                                        <Sparkles className="w-4 h-4 text-emerald-600" />
-                                                                        <span>Detected Net Salary: ₹{combinedSlip.detectedSalary.toLocaleString('en-IN')}</span>
-                                                                    </div>
-                                                                    <Button
-                                                                        type="button"
-                                                                        size="sm"
-                                                                        onClick={() => setMonthlySalary(String(combinedSlip.detectedSalary))}
-                                                                        className="h-7 text-xs bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
-                                                                    >
-                                                                        Apply to Step 6 Income
-                                                                    </Button>
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                {/* References */}
-                                                <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 space-y-3">
-                                                    <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200 uppercase tracking-wider flex items-center gap-1.5">
-                                                        <Users className="w-3.5 h-3.5 text-indigo-600" /> KYC Reference 1
-                                                    </span>
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Reference 1 Name</label>
-                                                            <Input type="text" value={ref1Name} onChange={(e) => setRef1Name(formatCustomerName(e.target.value))} placeholder="Full Name" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Contact Number</label>
-                                                            <Input type="tel" value={ref1Phone} onChange={(e) => setRef1Phone(e.target.value)} placeholder="Mobile Number" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Relation</label>
-                                                            <Input type="text" value={ref1Relation} onChange={(e) => setRef1Relation(e.target.value)} placeholder="e.g. Friend, Colleague, Relative" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Complete Address with PIN</label>
-                                                            <Input type="text" value={ref1Address} onChange={(e) => setRef1Address(e.target.value)} placeholder="Address & Pincode" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                    </div>
-
-
-                                                </div>
-
-                                                <div className="p-3.5 rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/40 space-y-3">
-                                                    <span className="text-xs font-bold text-indigo-950 dark:text-indigo-200 uppercase tracking-wider flex items-center gap-1.5">
-                                                        <Users className="w-3.5 h-3.5 text-indigo-600" /> KYC Reference 2
-                                                    </span>
-                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Reference 2 Name</label>
-                                                            <Input type="text" value={ref2Name} onChange={(e) => setRef2Name(formatCustomerName(e.target.value))} placeholder="Full Name" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Contact Number</label>
-                                                            <Input type="tel" value={ref2Phone} onChange={(e) => setRef2Phone(e.target.value)} placeholder="Mobile Number" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Relation</label>
-                                                            <Input type="text" value={ref2Relation} onChange={(e) => setRef2Relation(e.target.value)} placeholder="e.g. Spouse, Brother, Friend" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                        <div className="space-y-1.5">
-                                                            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">Complete Address with PIN</label>
-                                                            <Input type="text" value={ref2Address} onChange={(e) => setRef2Address(e.target.value)} placeholder="Address & Pincode" className="h-10 bg-white dark:bg-slate-800" />
-                                                        </div>
-                                                    </div>
-
-
-                                                </div>
-
-                                                {/* Staff Signature */}
-                                                <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span>Your Name (Data Enterer)</span>
-                                                        <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                    </label>
-                                                    <div className="relative" ref={employeeDropdownRef}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                if (!isEmployeeDropdownOpen && employeeDropdownRef.current) {
-                                                                    const rect = employeeDropdownRef.current.getBoundingClientRect();
-                                                                    const spaceBelow = window.innerHeight - rect.bottom;
-                                                                    setDropdownPosition(spaceBelow < 320 ? 'top' : 'bottom');
-                                                                }
-                                                                setIsEmployeeDropdownOpen(!isEmployeeDropdownOpen);
-                                                            }}
-                                                            className="flex items-center justify-between h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-sm"
-                                                        >
-                                                            <span className={entryPersonName ? 'text-slate-900 dark:text-white font-medium' : 'text-slate-400'}>
-                                                                {entryPersonName || 'Select your name...'}
-                                                            </span>
-                                                            <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${isEmployeeDropdownOpen ? 'rotate-180' : ''}`} />
-                                                        </button>
-                                                        
-                                                        {isEmployeeDropdownOpen && (
-                                                            <>
-                                                                <div className="fixed inset-0 z-40" onClick={() => setIsEmployeeDropdownOpen(false)}></div>
-                                                                <div className={`absolute ${dropdownPosition === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2'} left-0 w-full bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-100 dark:border-slate-700 py-2 z-50 max-h-[260px] overflow-y-auto`}>
-                                                                    {employees.map(name => (
-                                                                        <button
-                                                                            key={name}
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                setEntryPersonName(name);
-                                                                                setIsEmployeeDropdownOpen(false);
-                                                                            }}
-                                                                            className={`w-full text-left px-4 py-2 text-sm transition-colors ${entryPersonName === name ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-medium' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
-                                                                        >
-                                                                            {name}
-                                                                        </button>
-                                                                    ))}
-                                                                </div>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                </div>
-
-                                                {/* Sourcing Consultant Dropdown */}
-                                                <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span className="flex items-center gap-1.5">
-                                                            <UserCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                            <span>Consultant / Sourcing Partner</span>
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-400 font-normal">Optional / Walk-in</span>
-                                                    </label>
-                                                    <select
-                                                        value={consultantName}
-                                                        onChange={(e) => setConsultantName(e.target.value)}
-                                                        className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
-                                                    >
-                                                        <option value="">Direct / Walk-in (No Consultant)</option>
-                                                        {branchConsultants.length > 0 && (
-                                                            <optgroup label={`${entryLocation || 'Branch'} Connectors (${branchConsultants.length})`}>
-                                                                {branchConsultants.map(c => (
-                                                                    <option key={c.name} value={c.name}>
-                                                                        {c.name}
-                                                                    </option>
-                                                                ))}
-                                                            </optgroup>
-                                                        )}
-                                                    </select>
-                                                    <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 pt-0.5">
-                                                        <span>Showing connectors for <strong className="text-slate-600 dark:text-slate-300 font-medium">{entryLocation}</strong></span>
-                                                        <span className="font-medium text-indigo-600 dark:text-indigo-400">{branchConsultants.length} available</span>
-                                                    </div>
-                                                </div>
-
-                                                {/* Reporting Branch Manager Dropdown */}
-                                                <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span className="flex items-center gap-1.5">
-                                                            <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                            <span>Branch Manager / Reporting Manager</span>
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                    </label>
-                                                    <select
-                                                        value={managerName}
-                                                        onChange={(e) => setManagerName(e.target.value)}
-                                                        className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
-                                                    >
-                                                        <option value="">Select Manager...</option>
-                                                        {managerOptions.map(m => (
-                                                            <option key={m} value={m}>{m}</option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-
-                                                {/* Channel Partner & Tracking Governance */}
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <Landmark className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Channel Partner Bank</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                        </label>
-                                                        <select
-                                                            value={channelPartner}
-                                                            onChange={(e) => setChannelPartner(e.target.value)}
-                                                            className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
-                                                        >
-                                                            <option value="">Select Channel Partner Bank / NBFC...</option>
-                                                            {availableChannelPartners.map(cp => (
-                                                                <option key={cp} value={cp}>{cp}</option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
-
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <FileText className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Tracking / File Number</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                        </label>
-                                                        <Input
-                                                            type="text"
-                                                            value={trackingNumber}
-                                                            onChange={(e) => setTrackingNumber(e.target.value)}
-                                                            placeholder="e.g. LAN12345678, Lead ID"
-                                                            className="h-11 bg-white dark:bg-slate-800 font-mono"
-                                                        />
-                                                    </div>
-                                                </div>
-
-                                            </div>
-                                        )}
-
-                                        {/* SECTION 6: Loan Eligibility Calculator */}
-                                        {activeSectionIndex === 5 && (
-                                            <div className="space-y-6 animate-in fade-in duration-300">
-                                                
-                                                {/* Notice for Business Income applicants */}
-                                                {incomeCategory === 'business' && (
-                                                    <div className="p-4 rounded-2xl bg-amber-500/10 dark:bg-amber-950/30 border border-amber-500/25 dark:border-amber-800/40 space-y-2">
-                                                        <div className="flex items-center gap-2">
-                                                            <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                                                            <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
-                                                                Business Income Selected: Logic yet to be received from team.
-                                                            </span>
-                                                        </div>
-                                                        <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 leading-relaxed font-medium pl-6">
-                                                            This eligibility matrix is currently calibrated for Salaried applicants. Business turnover, ITR assessment, and company multiplier formulas are pending from the credit risk team.
-                                                        </p>
-                                                    </div>
-                                                )}
-
-                                                {/* Top 2-Column Responsive Layout: Inputs & Evaluation Bento */}
-                                                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-                                                    
-                                                    {/* LEFT COLUMN: Inputs & Parameters (7 Cols) */}
-                                                    <div className="lg:col-span-7 space-y-4">
-                                                        
-                                                        {/* 1. Monthly Salary Input */}
-                                                        <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 shadow-sm space-y-2">
-                                                            <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center justify-between">
-                                                                <span className="flex items-center gap-1.5">
-                                                                    <Wallet className="w-3.5 h-3.5 text-indigo-500" />
-                                                                    Net Monthly In-Hand Salary
-                                                                </span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                            </label>
-                                                            
-                                                            <div className="relative">
-                                                                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">₹</span>
-                                                                <NumericFormat 
-                                                                    customInput={Input}
-                                                                    value={monthlySalary}
-                                                                    onValueChange={(values) => setMonthlySalary(values.value || '')}
-                                                                    thousandSeparator=","
-                                                                    thousandsGroupStyle="lakh"
-                                                                    placeholder="e.g. 1,00,000"
-                                                                    required
-                                                                    className="h-12 pl-8 text-base font-bold text-slate-900 dark:text-white bg-white/90 dark:bg-slate-900/80 border-slate-200 dark:border-slate-700 font-mono"
-                                                                />
-                                                            </div>
-                                                            
-                                                            {/* Quick Income Presets */}
-                                                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                                                <span className="text-[10px] text-slate-400 font-medium">Quick presets:</span>
-                                                                {[35000, 50000, 75000, 100000, 150000].map(amt => (
-                                                                    <button
-                                                                        key={amt}
-                                                                        type="button"
-                                                                        onClick={() => setMonthlySalary(String(amt))}
-                                                                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-md transition-all ${
-                                                                            Number(monthlySalary) === amt 
-                                                                                ? 'bg-indigo-600 text-white' 
-                                                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-slate-700'
-                                                                        }`}
-                                                                    >
-                                                                        {amt >= 100000 ? `${amt / 100000}L` : `${amt / 1000}k`}
-                                                                    </button>
-                                                                ))}
-                                                            </div>
-                                                        </div>
-
-                                                        {/* 2. Profile Classification Matrix Drivers */}
-                                                        <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 shadow-sm space-y-3">
-                                                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                                                                <Briefcase className="w-3.5 h-3.5 text-indigo-500" />
-                                                                Risk & Profile Classification
-                                                            </span>
-
-                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                                                {/* Employer Category */}
-                                                                <div className="space-y-1.5">
-                                                                    <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                                                                        Employer Category
-                                                                    </label>
-                                                                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setEmployerCategory('A/B/G')}
-                                                                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all text-center ${
-                                                                                employerCategory === 'A/B/G'
-                                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/50 dark:border-slate-700'
-                                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                            }`}
-                                                                        >
-                                                                            Tier A / B / Govt
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setEmployerCategory('C1000/C')}
-                                                                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all text-center ${
-                                                                                employerCategory === 'C1000/C'
-                                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/50 dark:border-slate-700'
-                                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                            }`}
-                                                                        >
-                                                                            Tier C / 1000 Co.
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-
-                                                                {/* House */}
-                                                                <div className="space-y-1.5">
-                                                                    <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                                                                        House
-                                                                    </label>
-                                                                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setCustomOwnsHome(true)}
-                                                                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all text-center ${
-                                                                                eligibilityResults.effectiveOwnsHome
-                                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/50 dark:border-slate-700'
-                                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                            }`}
-                                                                        >
-                                                                            Owned
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setCustomOwnsHome(false)}
-                                                                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all text-center ${
-                                                                                !eligibilityResults.effectiveOwnsHome
-                                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/50 dark:border-slate-700'
-                                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                            }`}
-                                                                        >
-                                                                            Rented
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-
-                                                                {/* Bureau HL / LAP */}
-                                                                <div className="space-y-1.5 sm:col-span-2">
-                                                                    <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide">
-                                                                        Active Home Loan or LAP TradeLine on Bureau?
-                                                                    </label>
-                                                                    <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800">
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setHasBureauHlLap(false)}
-                                                                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all text-center ${
-                                                                                !hasBureauHlLap
-                                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/50 dark:border-slate-700'
-                                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                            }`}
-                                                                        >
-                                                                            No Mortgage (HL/LAP: No)
-                                                                        </button>
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => setHasBureauHlLap(true)}
-                                                                            className={`py-2 px-2 rounded-lg text-xs font-semibold transition-all text-center ${
-                                                                                hasBureauHlLap
-                                                                                    ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm border border-slate-200/50 dark:border-slate-700'
-                                                                                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                                                            }`}
-                                                                        >
-                                                                            Has HL / LAP (TradeLine: Yes)
-                                                                        </button>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* 3. Bank Loan & Multiplier Parameters */}
-                                                        <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 shadow-sm space-y-3">
-                                                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                                                                <TrendingUp className="w-3.5 h-3.5 text-indigo-500" />
-                                                                Bank Terms & Eligibility Controls
-                                                            </span>
-
-                                                            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                                                                {/* FOIR (%) Manual Field */}
-                                                                <div className="space-y-1">
-                                                                    <label className="text-[10px] font-semibold text-slate-500 uppercase flex items-center justify-between">
-                                                                        <span>FOIR (%)</span>
-                                                                        {manualFoirPercent === '' && (
-                                                                            <span className="text-[9px] text-indigo-500 font-normal">Auto</span>
-                                                                        )}
-                                                                    </label>
-                                                                    <div className="relative">
-                                                                        <Input
-                                                                            type="number"
-                                                                            min="1"
-                                                                            max="100"
-                                                                            step="1"
-                                                                            value={manualFoirPercent !== '' ? manualFoirPercent : Math.round(eligibilityResults.matrixFoir * 100)}
-                                                                            onChange={(e) => setManualFoirPercent(e.target.value)}
-                                                                            placeholder="e.g. 65"
-                                                                            className="h-10 text-xs font-mono font-bold bg-white dark:bg-slate-900 pr-6"
-                                                                        />
-                                                                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">%</span>
-                                                                    </div>
-                                                                </div>
-
-                                                                {/* Multiplier Manual Field */}
-                                                                <div className="space-y-1">
-                                                                    <label className="text-[10px] font-semibold text-slate-500 uppercase">Multiplier</label>
-                                                                    <div className="relative">
-                                                                        <Input
-                                                                            type="number"
-                                                                            min="1"
-                                                                            max="100"
-                                                                            step="1"
-                                                                            value={bankMultiplier}
-                                                                            onChange={(e) => setBankMultiplier(parseInt(e.target.value, 10) || 0)}
-                                                                            placeholder="e.g. 24"
-                                                                            className="h-10 text-xs font-mono font-bold bg-white dark:bg-slate-900 pr-6"
-                                                                        />
-                                                                        <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">x</span>
-                                                                    </div>
-                                                                </div>
-
-                                                                <div className="space-y-1">
-                                                                    <label className="text-[10px] font-semibold text-slate-500 uppercase">Rate (% p.a.)</label>
-                                                                    <Input
-                                                                        type="number"
-                                                                        step="0.1"
-                                                                        value={interestRateAnnual}
-                                                                        onChange={(e) => setInterestRateAnnual(parseFloat(e.target.value) || 0)}
-                                                                        className="h-10 text-xs font-mono font-bold bg-white dark:bg-slate-900"
-                                                                    />
-                                                                </div>
-
-                                                                <div className="space-y-1">
-                                                                    <label className="text-[10px] font-semibold text-slate-500 uppercase">Tenure (Mos)</label>
-                                                                    <Input
-                                                                        type="number"
-                                                                        value={calcTenureMonths}
-                                                                        onChange={(e) => setCalcTenureMonths(parseInt(e.target.value, 10) || 0)}
-                                                                        className="h-10 text-xs font-mono font-bold bg-white dark:bg-slate-900"
-                                                                    />
-                                                                </div>
-
-                                                                <div className="space-y-1 col-span-2 sm:col-span-1">
-                                                                    <label className="text-[10px] font-semibold text-slate-500 uppercase">Max Cap (₹)</label>
-                                                                    <NumericFormat
-                                                                        customInput={Input}
-                                                                        value={absoluteMaxCap}
-                                                                        onValueChange={(v) => setAbsoluteMaxCap(Number(v.value) || 0)}
-                                                                        thousandSeparator=","
-                                                                        thousandsGroupStyle="lakh"
-                                                                        className="h-10 text-xs font-mono font-bold bg-white dark:bg-slate-900"
-                                                                    />
-                                                                </div>
-                                                            </div>
-                                                        </div>
-
-                                                    </div>
-
-                                                    {/* RIGHT COLUMN: Live Calculation Results Bento (5 Cols) */}
-                                                    <div className="lg:col-span-5 space-y-4">
-                                                        
-                                                        {/* 1. HERO SANCTION CARD */}
-                                                        <div className="p-5 rounded-2xl bg-gradient-to-br from-indigo-600 via-indigo-700 to-indigo-900 text-white shadow-xl relative overflow-hidden space-y-4">
-                                                            <div className="absolute top-0 right-0 w-36 h-36 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
-                                                            
-                                                            <div className="flex items-center justify-between relative z-10">
-                                                                <span className="text-[10px] uppercase font-bold tracking-widest text-indigo-200">
-                                                                    Maximum Sanction
-                                                                </span>
-                                                                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-white/20 text-white border border-white/20">
-                                                                    MIN(FOIR, Multiplier)
-                                                                </span>
-                                                            </div>
-
-                                                            <div className="space-y-1 relative z-10">
-                                                                <span className="text-3xl sm:text-4xl font-extrabold tracking-tight font-mono text-white block">
-                                                                    {formatInr(eligibilityResults.grossEligibleLoan)}
-                                                                </span>
-                                                                <div className="flex items-center justify-between text-xs text-indigo-100/90 pt-1">
-                                                                    <span>Estimated Monthly EMI:</span>
-                                                                    <span className="font-mono font-bold text-white text-sm">
-                                                                        {formatInr(eligibilityResults.estimatedEmi)} / mo
-                                                                    </span>
-                                                                </div>
-                                                            </div>
-
-                                                            {/* Net Cash Disbursement Section */}
-                                                            <div className="pt-3 border-t border-white/15 relative z-10 space-y-1.5">
-                                                                <div className="flex items-center justify-between text-xs">
-                                                                    <span className="text-indigo-200 font-medium">Net Cash-in-Hand (Top-Up):</span>
-                                                                    <span className="font-mono font-bold text-emerald-300 text-sm">
-                                                                        {formatInr(Math.max(0, eligibilityResults.netCashTopUp))}
-                                                                    </span>
-                                                                </div>
-                                                                {eligibilityResults.totalBtPayoff > 0 && (
-                                                                    <p className="text-[10px] text-indigo-200/70 font-mono">
-                                                                        = Sanction ({formatInr(eligibilityResults.grossEligibleLoan)}) - BT Payoff ({formatInr(eligibilityResults.totalBtPayoff)})
-                                                                    </p>
                                                                 )}
                                                             </div>
+                                                        )}
+                                                    </div>
+
+                                                    {/* References */}
+                                                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 border-t border-separator-border pt-5">
+                                                        <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-3">
+                                                            <h4 className="text-body-semibold text-text-primary">Reference 1</h4>
+                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                                <Field label="Name">
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={ref1Name}
+                                                                        onChange={(e) => setRef1Name(formatCustomerName(e.target.value))}
+                                                                        placeholder="Full name"
+                                                                    />
+                                                                </Field>
+                                                                <Field label="Phone">
+                                                                    <FormInput
+                                                                        type="tel"
+                                                                        value={ref1Phone}
+                                                                        onChange={(e) => setRef1Phone(e.target.value)}
+                                                                        placeholder="Mobile number"
+                                                                        dir="ltr"
+                                                                    />
+                                                                </Field>
+                                                                <Field label="Relation">
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={ref1Relation}
+                                                                        onChange={(e) => setRef1Relation(e.target.value)}
+                                                                        placeholder="Friend / Colleague"
+                                                                    />
+                                                                </Field>
+                                                                <Field label="Address & PIN">
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={ref1Address}
+                                                                        onChange={(e) => setRef1Address(e.target.value)}
+                                                                        placeholder="Address"
+                                                                    />
+                                                                </Field>
+                                                            </div>
                                                         </div>
 
-                                                        {/* BT Deficit Alert (if BT > Max Sanction) */}
-                                                        {eligibilityResults.isBtDeficit && (
-                                                            <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs flex items-start gap-2.5 shadow-sm">
-                                                                <AlertTriangle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
-                                                                <div>
-                                                                    <span className="font-bold block">BT Outstanding Exceeds Eligibility!</span>
-                                                                    <span className="text-[11px] text-red-600 dark:text-red-400">
-                                                                        Total BT payoff ({formatInr(eligibilityResults.totalBtPayoff)}) is greater than the gross approval ({formatInr(eligibilityResults.grossEligibleLoan)}). Net disbursement is negative.
+                                                        <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-3">
+                                                            <h4 className="text-body-semibold text-text-primary">Reference 2</h4>
+                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                                <Field label="Name">
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={ref2Name}
+                                                                        onChange={(e) => setRef2Name(formatCustomerName(e.target.value))}
+                                                                        placeholder="Full name"
+                                                                    />
+                                                                </Field>
+                                                                <Field label="Phone">
+                                                                    <FormInput
+                                                                        type="tel"
+                                                                        value={ref2Phone}
+                                                                        onChange={(e) => setRef2Phone(e.target.value)}
+                                                                        placeholder="Mobile number"
+                                                                        dir="ltr"
+                                                                    />
+                                                                </Field>
+                                                                <Field label="Relation">
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={ref2Relation}
+                                                                        onChange={(e) => setRef2Relation(e.target.value)}
+                                                                        placeholder="Spouse / Relative"
+                                                                    />
+                                                                </Field>
+                                                                <Field label="Address & PIN">
+                                                                    <FormInput
+                                                                        type="text"
+                                                                        value={ref2Address}
+                                                                        onChange={(e) => setRef2Address(e.target.value)}
+                                                                        placeholder="Address"
+                                                                    />
+                                                                </Field>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    {/* Staff & Governance */}
+                                                    <div className="space-y-4 border-t border-separator-border pt-5">
+                                                        <SectionHeading title="Assignment" icon={RiUserFollowLine} accent="cyan" />
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                            <Field label="Data Enterer" required>
+                                                                <BoardSelect
+                                                                    ariaLabel="Data Enterer"
+                                                                    value={entryPersonName}
+                                                                    onChange={setEntryPersonName}
+                                                                    options={employeeOptions}
+                                                                    placeholder="Select your name"
+                                                                />
+                                                            </Field>
+
+                                                            <Field
+                                                                label="Consultant"
+                                                                trailing={
+                                                                    <span className="text-caption-2-medium text-text-tertiary tabular-nums">
+                                                                        {branchConsultants.length} in {entryLocation}
+                                                                    </span>
+                                                                }
+                                                            >
+                                                                <BoardSelect
+                                                                    ariaLabel="Consultant"
+                                                                    value={consultantName}
+                                                                    onChange={setConsultantName}
+                                                                    options={consultantSelectOptions}
+                                                                    placeholder="Direct / Walk-in"
+                                                                    emptyLabel="Direct / Walk-in"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Reporting Manager">
+                                                                <BoardSelect
+                                                                    ariaLabel="Reporting Manager"
+                                                                    value={managerName}
+                                                                    onChange={setManagerName}
+                                                                    options={managerSelectOptions}
+                                                                    placeholder="Select manager"
+                                                                    emptyLabel="None"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Channel Partner">
+                                                                <BankSelect
+                                                                    ariaLabel="Channel Partner"
+                                                                    value={channelPartner}
+                                                                    onChange={setChannelPartner}
+                                                                    banks={availableChannelPartners}
+                                                                    placeholder="Select bank / NBFC"
+                                                                    emptyLabel="None"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Tracking / File Number" className="md:col-span-2">
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={trackingNumber}
+                                                                    onChange={(e) => setTrackingNumber(e.target.value)}
+                                                                    placeholder="LAN / Lead ID"
+                                                                    dir="ltr"
+                                                                    mono
+                                                                />
+                                                            </Field>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            )}
+
+                                            {/* SECTION 6: Loan Eligibility Calculator */}
+                                            {activeSectionIndex === 5 && (
+                                                <div className="space-y-5">
+                                                    {incomeCategory === 'business' && (
+                                                        <div className="flex items-center gap-2.5 rounded-xl border border-separator-border bg-status-yellow-background px-3.5 py-2.5 text-status-yellow-text">
+                                                            <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
+                                                            <span className="text-body-2-medium">
+                                                                Business underwriting pending — matrix currently calibrated for salaried applicants.
+                                                            </span>
+                                                        </div>
+                                                    )}
+
+                                                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                                                        {/* LEFT: Inputs & Terms (7 cols) */}
+                                                        <div className="lg:col-span-7 space-y-4">
+                                                            {/* Monthly Salary */}
+                                                            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-3">
+                                                                <Field label="Net Monthly Salary" required>
+                                                                    <NumericFormat
+                                                                        customInput={FormInput}
+                                                                        prefix="₹"
+                                                                        mono
+                                                                        value={monthlySalary}
+                                                                        onValueChange={(values) => setMonthlySalary(values.value || '')}
+                                                                        thousandSeparator=","
+                                                                        thousandsGroupStyle="lakh"
+                                                                        placeholder="1,00,000"
+                                                                        required
+                                                                        className="h-11 text-headline-semibold"
+                                                                    />
+                                                                </Field>
+
+                                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                                    {[35000, 50000, 75000, 100000, 150000].map(amt => {
+                                                                        const active = Number(monthlySalary) === amt;
+                                                                        return (
+                                                                            <button
+                                                                                key={amt}
+                                                                                type="button"
+                                                                                onClick={() => setMonthlySalary(String(amt))}
+                                                                                className={cx(
+                                                                                    "rounded-lg border px-2.5 py-1 text-caption-1-semibold font-mono tabular-nums transition-colors cursor-pointer",
+                                                                                    "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                                                                                    active
+                                                                                        ? "border-accent-600 bg-accent-600 text-text-white"
+                                                                                        : "border-border-button-default bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary"
+                                                                                )}
+                                                                            >
+                                                                                {amt >= 100000 ? `${amt / 100000}L` : `${amt / 1000}k`}
+                                                                            </button>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Profile Drivers */}
+                                                            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-3.5">
+                                                                <h3 className="text-body-semibold text-text-primary">Profile</h3>
+                                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                                                    <Field label="Employer Tier">
+                                                                        <SegmentedControl
+                                                                            aria-label="Employer category"
+                                                                            className="w-full"
+                                                                            selectedKeys={new Set([employerCategory])}
+                                                                            onSelectionChange={(keys) => {
+                                                                                const val = Array.from(keys)[0] as 'A/B/G' | 'C1000/C' | undefined;
+                                                                                if (val) setEmployerCategory(val);
+                                                                            }}
+                                                                        >
+                                                                            <SegmentedControlItem id="A/B/G" className="flex-1 justify-center">A / B / Govt</SegmentedControlItem>
+                                                                            <SegmentedControlItem id="C1000/C" className="flex-1 justify-center">Tier C / 1000</SegmentedControlItem>
+                                                                        </SegmentedControl>
+                                                                    </Field>
+
+                                                                    <Field label="Residence">
+                                                                        <SegmentedControl
+                                                                            aria-label="Residence ownership"
+                                                                            className="w-full"
+                                                                            selectedKeys={new Set([eligibilityResults.effectiveOwnsHome ? 'owned' : 'rented'])}
+                                                                            onSelectionChange={(keys) => {
+                                                                                const val = Array.from(keys)[0];
+                                                                                if (val) setCustomOwnsHome(val === 'owned');
+                                                                            }}
+                                                                        >
+                                                                            <SegmentedControlItem id="owned" className="flex-1 justify-center">Owned</SegmentedControlItem>
+                                                                            <SegmentedControlItem id="rented" className="flex-1 justify-center">Rented</SegmentedControlItem>
+                                                                        </SegmentedControl>
+                                                                    </Field>
+
+                                                                    <Field label="Bureau HL / LAP" className="sm:col-span-2">
+                                                                        <SegmentedControl
+                                                                            aria-label="Active home loan or LAP on bureau"
+                                                                            className="w-full"
+                                                                            selectedKeys={new Set([hasBureauHlLap ? 'yes' : 'no'])}
+                                                                            onSelectionChange={(keys) => {
+                                                                                const val = Array.from(keys)[0];
+                                                                                if (val) setHasBureauHlLap(val === 'yes');
+                                                                            }}
+                                                                        >
+                                                                            <SegmentedControlItem id="no" className="flex-1 justify-center">No HL / LAP</SegmentedControlItem>
+                                                                            <SegmentedControlItem id="yes" className="flex-1 justify-center">Active HL / LAP</SegmentedControlItem>
+                                                                        </SegmentedControl>
+                                                                    </Field>
+                                                                </div>
+                                                            </div>
+
+                                                            {/* Bank Terms */}
+                                                            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-3.5">
+                                                                <h3 className="text-body-semibold text-text-primary">Bank Terms</h3>
+                                                                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                                                                    <Field
+                                                                        label="FOIR"
+                                                                        trailing={
+                                                                            manualFoirPercent === '' ? (
+                                                                                <span className="text-caption-2-medium text-accent-600">Auto</span>
+                                                                            ) : null
+                                                                        }
+                                                                    >
+                                                                        <FormInput
+                                                                            type="number"
+                                                                            min="1"
+                                                                            max="100"
+                                                                            step="1"
+                                                                            suffix="%"
+                                                                            mono
+                                                                            value={manualFoirPercent !== '' ? manualFoirPercent : Math.round(eligibilityResults.matrixFoir * 100)}
+                                                                            onChange={(e) => setManualFoirPercent(e.target.value)}
+                                                                            placeholder="65"
+                                                                        />
+                                                                    </Field>
+
+                                                                    <Field label="Multiplier">
+                                                                        <FormInput
+                                                                            type="number"
+                                                                            min="1"
+                                                                            max="100"
+                                                                            step="1"
+                                                                            suffix="x"
+                                                                            mono
+                                                                            value={bankMultiplier}
+                                                                            onChange={(e) => setBankMultiplier(parseInt(e.target.value, 10) || 0)}
+                                                                            placeholder="24"
+                                                                        />
+                                                                    </Field>
+
+                                                                    <Field label="Rate">
+                                                                        <FormInput
+                                                                            type="number"
+                                                                            step="0.1"
+                                                                            suffix="%"
+                                                                            mono
+                                                                            value={interestRateAnnual}
+                                                                            onChange={(e) => setInterestRateAnnual(parseFloat(e.target.value) || 0)}
+                                                                        />
+                                                                    </Field>
+
+                                                                    <Field label="Tenure">
+                                                                        <FormInput
+                                                                            type="number"
+                                                                            suffix="mo"
+                                                                            mono
+                                                                            value={calcTenureMonths}
+                                                                            onChange={(e) => setCalcTenureMonths(parseInt(e.target.value, 10) || 0)}
+                                                                        />
+                                                                    </Field>
+
+                                                                    <Field label="Max Cap" className="col-span-2 sm:col-span-1">
+                                                                        <NumericFormat
+                                                                            customInput={FormInput}
+                                                                            mono
+                                                                            value={absoluteMaxCap}
+                                                                            onValueChange={(v) => setAbsoluteMaxCap(Number(v.value) || 0)}
+                                                                            thousandSeparator=","
+                                                                            thousandsGroupStyle="lakh"
+                                                                        />
+                                                                    </Field>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+
+                                                        {/* RIGHT: Live Sanction Summary (5 cols) */}
+                                                        <div className="lg:col-span-5 space-y-4">
+                                                            {/* Hero Sanction Card (Brand Petrol Teal) */}
+                                                            <div className="rounded-2xl border border-accent-600/30 bg-accent-700 p-5 text-text-white space-y-4 shadow-xs">
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <span className="text-caption-1-semibold uppercase tracking-wider opacity-80">
+                                                                        Max Sanction
+                                                                    </span>
+                                                                    <span className="rounded-md bg-white/15 px-2 py-0.5 text-caption-2-semibold">
+                                                                        MIN(FOIR, Mult.)
                                                                     </span>
                                                                 </div>
-                                                            </div>
-                                                        )}
 
-                                                        {/* 2. FOIR Capacity vs Multiplier Breakdown Bento */}
-                                                        <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 shadow-sm space-y-3">
-                                                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>Dual-Engine Evaluation</span>
-                                                                <span className="text-[10px] text-slate-400 font-mono">Whichever is Lower</span>
-                                                            </span>
-
-                                                            <div className="space-y-2.5">
-                                                                {/* FOIR Principal Card */}
-                                                                <div className={`p-3 rounded-xl border transition-all ${
-                                                                    eligibilityResults.grossEligibleLoan === eligibilityResults.maxLoanFoir 
-                                                                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800' 
-                                                                        : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200/70 dark:border-slate-800'
-                                                                }`}>
-                                                                    <div className="flex items-center justify-between text-xs mb-1">
-                                                                        <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                                                                            <Percent className="w-3.5 h-3.5 text-indigo-500" />
-                                                                            1. FOIR Capacity (PV Loan)
+                                                                <div className="space-y-1.5">
+                                                                    <div className="font-mono text-display-4-bold tabular-nums tracking-tight">
+                                                                        {formatInr(eligibilityResults.grossEligibleLoan)}
+                                                                    </div>
+                                                                    <div className="flex items-center justify-between text-body-2-regular opacity-90">
+                                                                        <span>Est. EMI</span>
+                                                                        <span className="font-mono text-body-semibold tabular-nums">
+                                                                            {formatInr(eligibilityResults.estimatedEmi)} / mo
                                                                         </span>
+                                                                    </div>
+                                                                </div>
+
+                                                                <div className="border-t border-white/15 pt-3 space-y-1">
+                                                                    <div className="flex items-center justify-between text-body-2-medium">
+                                                                        <span className="opacity-85">Net Cash-in-Hand</span>
+                                                                        <span className="font-mono text-body-semibold tabular-nums">
+                                                                            {formatInr(Math.max(0, eligibilityResults.netCashTopUp))}
+                                                                        </span>
+                                                                    </div>
+                                                                    {eligibilityResults.totalBtPayoff > 0 && (
+                                                                        <p className="font-mono text-caption-2-regular opacity-75 tabular-nums">
+                                                                            {formatInr(eligibilityResults.grossEligibleLoan)} − {formatInr(eligibilityResults.totalBtPayoff)} BT
+                                                                        </p>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+
+                                                            {eligibilityResults.isBtDeficit && (
+                                                                <div className="flex items-start gap-2.5 rounded-xl border border-border-error-default bg-notification-error-background px-3.5 py-3 text-notification-error-foreground">
+                                                                    <RiAlertLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+                                                                    <div className="min-w-0">
+                                                                        <p className="text-body-2-semibold">BT Payoff Exceeds Eligibility</p>
+                                                                        <p className="text-caption-1-regular mt-0.5 tabular-nums">
+                                                                            {formatInr(eligibilityResults.totalBtPayoff)} &gt; {formatInr(eligibilityResults.grossEligibleLoan)}
+                                                                        </p>
+                                                                    </div>
+                                                                </div>
+                                                            )}
+
+                                                            {/* Dual-Engine Comparison */}
+                                                            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 space-y-2.5">
+                                                                <div className="flex items-center justify-between">
+                                                                    <h3 className="text-body-semibold text-text-primary">Evaluation</h3>
+                                                                    <span className="text-caption-2-medium text-text-tertiary">Lower governs</span>
+                                                                </div>
+
+                                                                <div
+                                                                    className={cx(
+                                                                        "rounded-xl border p-3 space-y-1.5",
+                                                                        eligibilityResults.grossEligibleLoan === eligibilityResults.maxLoanFoir
+                                                                            ? "border-accent-500/50 bg-background-primary-default"
+                                                                            : "border-separator-border bg-background-primary-default/60"
+                                                                    )}
+                                                                >
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <span className="text-body-2-medium text-text-secondary">FOIR Capacity</span>
                                                                         {eligibilityResults.grossEligibleLoan === eligibilityResults.maxLoanFoir && (
-                                                                            <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white">Governing</span>
+                                                                            <Chip variant="caption" color="cyan">Governing</Chip>
                                                                         )}
                                                                     </div>
-                                                                    <div className="flex items-baseline justify-between">
-                                                                        <span className="text-lg font-bold font-mono text-slate-900 dark:text-white">
+                                                                    <div className="flex items-baseline justify-between gap-2">
+                                                                        <span className="font-mono text-headline-semibold text-text-primary tabular-nums">
                                                                             {formatInr(eligibilityResults.maxLoanFoir)}
                                                                         </span>
-                                                                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                                                                            Allowed EMI: {formatInr(eligibilityResults.maxAllowedEmi)}/mo
+                                                                        <span className="font-mono text-caption-1-regular text-text-tertiary tabular-nums">
+                                                                            {formatInr(eligibilityResults.maxAllowedEmi)}/mo
                                                                         </span>
                                                                     </div>
-                                                                    <div className="mt-1.5 pt-1.5 border-t border-slate-200/50 dark:border-slate-800 text-[10px] text-slate-400 flex items-center justify-between font-mono">
-                                                                        <span>FOIR: {(eligibilityResults.foirPercent * 100).toFixed(0)}%{manualFoirPercent !== '' ? ' (Manual)' : ` (Key: ${eligibilityResults.profileKey})`}</span>
-                                                                        <span>Rate: {interestRateAnnual}% • {calcTenureMonths}m</span>
+                                                                    <div className="flex items-center justify-between border-t border-separator-border pt-1.5 font-mono text-caption-2-regular text-text-tertiary tabular-nums">
+                                                                        <span>{(eligibilityResults.foirPercent * 100).toFixed(0)}%{manualFoirPercent !== '' ? ' manual' : ` · ${eligibilityResults.profileKey}`}</span>
+                                                                        <span>{interestRateAnnual}% · {calcTenureMonths}m</span>
                                                                     </div>
                                                                 </div>
 
-                                                                {/* Multiplier Principal Card */}
-                                                                <div className={`p-3 rounded-xl border transition-all ${
-                                                                    eligibilityResults.grossEligibleLoan === eligibilityResults.maxLoanMultiplier && eligibilityResults.maxLoanMultiplier < eligibilityResults.maxLoanFoir
-                                                                        ? 'bg-indigo-50/70 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800' 
-                                                                        : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200/70 dark:border-slate-800'
-                                                                }`}>
-                                                                    <div className="flex items-center justify-between text-xs mb-1">
-                                                                        <span className="font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                                                                            <TrendingUp className="w-3.5 h-3.5 text-indigo-500" />
-                                                                            2. Bank Multiplier Capacity
-                                                                        </span>
+                                                                <div
+                                                                    className={cx(
+                                                                        "rounded-xl border p-3 space-y-1.5",
+                                                                        eligibilityResults.grossEligibleLoan === eligibilityResults.maxLoanMultiplier && eligibilityResults.maxLoanMultiplier < eligibilityResults.maxLoanFoir
+                                                                            ? "border-accent-500/50 bg-background-primary-default"
+                                                                            : "border-separator-border bg-background-primary-default/60"
+                                                                    )}
+                                                                >
+                                                                    <div className="flex items-center justify-between gap-2">
+                                                                        <span className="text-body-2-medium text-text-secondary">Bank Multiplier</span>
                                                                         {eligibilityResults.grossEligibleLoan === eligibilityResults.maxLoanMultiplier && eligibilityResults.maxLoanMultiplier < eligibilityResults.maxLoanFoir && (
-                                                                            <span className="text-[9px] uppercase font-bold px-1.5 py-0.5 rounded bg-indigo-600 text-white">Governing</span>
+                                                                            <Chip variant="caption" color="cyan">Governing</Chip>
                                                                         )}
                                                                     </div>
-                                                                    <div className="flex items-baseline justify-between">
-                                                                        <span className="text-lg font-bold font-mono text-slate-900 dark:text-white">
+                                                                    <div className="flex items-baseline justify-between gap-2">
+                                                                        <span className="font-mono text-headline-semibold text-text-primary tabular-nums">
                                                                             {formatInr(eligibilityResults.maxLoanMultiplier)}
                                                                         </span>
-                                                                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                                                                            Cap: {formatInr(absoluteMaxCap)}
+                                                                        <span className="font-mono text-caption-1-regular text-text-tertiary tabular-nums">
+                                                                            Cap {formatInr(absoluteMaxCap)}
                                                                         </span>
                                                                     </div>
-                                                                    <div className="mt-1.5 pt-1.5 border-t border-slate-200/50 dark:border-slate-800 text-[10px] text-slate-400 flex items-center justify-between font-mono">
-                                                                        <span>{bankMultiplier}x of Salary ({formatInr(eligibilityResults.salary)})</span>
-                                                                        <span>Capped at {formatInr(absoluteMaxCap)}</span>
+                                                                    <div className="flex items-center justify-between border-t border-separator-border pt-1.5 font-mono text-caption-2-regular text-text-tertiary tabular-nums">
+                                                                        <span>{bankMultiplier}x × {formatInr(eligibilityResults.salary)}</span>
+                                                                        <span>Max {formatInr(absoluteMaxCap)}</span>
                                                                     </div>
                                                                 </div>
                                                             </div>
                                                         </div>
-
                                                     </div>
 
-                                                </div>
-
-                                                {/* FULL-WIDTH CARD: Existing Obligations & Balance Transfer (BT) */}
-                                                <div className="p-5 rounded-2xl bg-white/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 shadow-sm space-y-4">
-                                                    <div className="flex items-center justify-between">
-                                                        <div className="flex items-center gap-2">
-                                                            <CreditCard className="w-4 h-4 text-indigo-500" />
-                                                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider">
-                                                                Existing Obligations & Balance Transfer (BT)
-                                                            </span>
-                                                        </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={handleAddLoan}
-                                                            className="group inline-flex items-center gap-2 h-8.5 px-3.5 rounded-xl font-bold text-xs text-white bg-indigo-600 hover:bg-indigo-500 shadow-sm hover:shadow-md hover: active:scale-[0.97] transition-all cursor-pointer select-none"
-                                                        >
-                                                            <span className="w-4.5 h-4.5 rounded-md bg-white/20 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
-                                                                <Plus className="w-3 h-3 stroke-[2.5]" />
-                                                            </span>
-                                                            <span>Add Loan / Obligation</span>
-                                                        </button>
-                                                    </div>
-
-                                                    {existingLoans.length === 0 ? (
-                                                        <div className="p-5 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 text-center space-y-1 bg-slate-50/50 dark:bg-slate-900/30">
-                                                            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">No existing loans or liabilities recorded.</p>
-                                                            <p className="text-[10px] text-slate-400">Customer has full disposable FOIR capacity (0 continuing EMIs).</p>
-                                                        </div>
-                                                    ) : (
-                                                        <div className="space-y-3">
-                                                            {existingLoans.map((loan) => (
-                                                                <div 
-                                                                    key={loan.id} 
-                                                                    className={`p-3.5 rounded-xl border transition-all ${
-                                                                        loan.is_balance_transfer 
-                                                                            ? 'bg-amber-50/60 dark:bg-amber-950/20 border-amber-200 dark:border-amber-800/50' 
-                                                                            : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700/60'
-                                                                    }`}
+                                                    {/* Existing Obligations & BT */}
+                                                    <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5 space-y-4">
+                                                        <SectionHeading
+                                                            title="Existing Obligations & BT"
+                                                            icon={RiWallet3Line}
+                                                            accent="amber"
+                                                            trailing={
+                                                                <Button
+                                                                    type="button"
+                                                                    variant="primary"
+                                                                    size="small"
+                                                                    leadingIcon={RiAddLine}
+                                                                    onClick={handleAddLoan}
                                                                 >
-                                                                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-                                                                        <div className="md:col-span-3">
-                                                                            <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Obligation Type</label>
-                                                                            <select
-                                                                                value={loan.loan_type || 'Personal Loan (BT Possible)'}
-                                                                                onChange={(e) => handleUpdateLoan(loan.id, 'loan_type', e.target.value)}
-                                                                                className="w-full h-9 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-lg px-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                                                                            >
-                                                                                {OBLIGATION_TYPES.map(t => (
-                                                                                    <option key={t} value={t}>{t}</option>
-                                                                                ))}
-                                                                            </select>
-                                                                        </div>
-                                                                        <div className="md:col-span-3">
-                                                                            <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Financer / Bank</label>
-                                                                            <Input
-                                                                                type="text"
-                                                                                value={loan.name}
-                                                                                onChange={(e) => handleUpdateLoan(loan.id, 'name', e.target.value)}
-                                                                                placeholder="Financer / Name (e.g. HDFC)"
-                                                                                className="h-9 text-xs bg-white dark:bg-slate-800"
-                                                                            />
-                                                                        </div>
-                                                                        <div className="md:col-span-3">
-                                                                            <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">EMI Amount</label>
-                                                                            <div className="relative">
-                                                                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">₹</span>
+                                                                    Add Obligation
+                                                                </Button>
+                                                            }
+                                                        />
+
+                                                        {existingLoans.length === 0 ? (
+                                                            <div className="rounded-xl border border-dashed border-separator-border bg-background-primary-default/50 py-5 text-center">
+                                                                <p className="text-body-2-regular text-text-tertiary">No existing obligations</p>
+                                                            </div>
+                                                        ) : (
+                                                            <div className="space-y-3">
+                                                                {existingLoans.map((loan) => (
+                                                                    <div
+                                                                        key={loan.id}
+                                                                        className={cx(
+                                                                            "rounded-xl border p-3.5 space-y-3",
+                                                                            loan.is_balance_transfer
+                                                                                ? "border-accent-500/40 bg-background-primary-default"
+                                                                                : "border-separator-border bg-background-primary-default"
+                                                                        )}
+                                                                    >
+                                                                        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                                                                            <Field label="Type" className="md:col-span-3">
+                                                                                <BoardSelect
+                                                                                    ariaLabel="Obligation Type"
+                                                                                    value={loan.loan_type || 'Personal Loan (BT Possible)'}
+                                                                                    onChange={(val) => handleUpdateLoan(loan.id, 'loan_type', val)}
+                                                                                    options={obligationTypeOptions}
+                                                                                    placeholder="Select type"
+                                                                                />
+                                                                            </Field>
+
+                                                                            <Field label="Financer" className="md:col-span-3">
+                                                                                <FormInput
+                                                                                    type="text"
+                                                                                    value={loan.name}
+                                                                                    onChange={(e) => handleUpdateLoan(loan.id, 'name', e.target.value)}
+                                                                                    placeholder="e.g. HDFC"
+                                                                                />
+                                                                            </Field>
+
+                                                                            <Field label="EMI / mo" className="md:col-span-3">
                                                                                 <NumericFormat
-                                                                                    customInput={Input}
+                                                                                    customInput={FormInput}
+                                                                                    prefix="₹"
+                                                                                    mono
                                                                                     value={loan.emi_amount}
                                                                                     onValueChange={(v) => handleUpdateLoan(loan.id, 'emi_amount', v.value || '')}
                                                                                     thousandSeparator=","
                                                                                     thousandsGroupStyle="lakh"
-                                                                                    placeholder="EMI / mo"
-                                                                                    className="h-9 pl-6 text-xs font-mono font-medium bg-white dark:bg-slate-800"
+                                                                                    placeholder="0"
                                                                                 />
-                                                                            </div>
-                                                                        </div>
-                                                                        <div className="md:col-span-2">
-                                                                            <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block mb-1">Principal O/S</label>
-                                                                            <div className="relative">
-                                                                                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] font-bold text-slate-400">₹</span>
+                                                                            </Field>
+
+                                                                            <Field label="Principal O/S" className="md:col-span-2">
                                                                                 <NumericFormat
-                                                                                    customInput={Input}
+                                                                                    customInput={FormInput}
+                                                                                    prefix="₹"
+                                                                                    mono
                                                                                     value={loan.outstanding_principal}
                                                                                     onValueChange={(v) => handleUpdateLoan(loan.id, 'outstanding_principal', v.value || '')}
                                                                                     thousandSeparator=","
                                                                                     thousandsGroupStyle="lakh"
-                                                                                    placeholder="Principal O/S"
-                                                                                    className="h-9 pl-6 text-xs font-mono font-medium bg-white dark:bg-slate-800"
+                                                                                    placeholder="0"
+                                                                                />
+                                                                            </Field>
+
+                                                                            <div className="md:col-span-1 flex justify-end">
+                                                                                <IconButton
+                                                                                    size="small"
+                                                                                    icon={RiDeleteBin6Line}
+                                                                                    aria-label="Delete obligation"
+                                                                                    title="Delete obligation"
+                                                                                    onClick={() => handleRemoveLoan(loan.id)}
                                                                                 />
                                                                             </div>
                                                                         </div>
-                                                                        <div className="md:col-span-1 flex items-end justify-end md:justify-center pt-2 md:pt-4">
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => handleRemoveLoan(loan.id)}
-                                                                                className="p-2 text-slate-400 hover:text-red-500 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors"
-                                                                                title="Delete loan"
-                                                                            >
-                                                                                <Trash2 className="w-4 h-4" />
-                                                                            </button>
+
+                                                                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator-border pt-2.5">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <Checkbox
+                                                                                    size="sm"
+                                                                                    isSelected={loan.is_balance_transfer}
+                                                                                    onChange={(selected) => handleUpdateLoan(loan.id, 'is_balance_transfer', selected)}
+                                                                                >
+                                                                                    Balance Transfer (BT)
+                                                                                </Checkbox>
+                                                                                {loan.loan_type?.includes('Personal Loan') && (
+                                                                                    <Chip variant="caption" color="cyan">BT Eligible</Chip>
+                                                                                )}
+                                                                            </div>
+                                                                            <span className="font-mono text-caption-2-medium text-text-tertiary">
+                                                                                {loan.is_balance_transfer ? 'EMI waived from FOIR' : 'Counted in FOIR'}
+                                                                            </span>
                                                                         </div>
                                                                     </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
 
-                                                                    {/* Balance Transfer Toggle */}
-                                                                    <div className="mt-2.5 pt-2.5 border-t border-slate-200/50 dark:border-slate-800 flex items-center justify-between text-xs">
-                                                                        <label className="flex items-center gap-2 cursor-pointer select-none">
-                                                                            <input
-                                                                                type="checkbox"
-                                                                                checked={loan.is_balance_transfer}
-                                                                                onChange={(e) => handleUpdateLoan(loan.id, 'is_balance_transfer', e.target.checked)}
-                                                                                className="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-slate-300 dark:border-slate-700"
-                                                                            />
-                                                                            <span className={`font-semibold ${loan.is_balance_transfer ? 'text-amber-800 dark:text-amber-300' : 'text-slate-600 dark:text-slate-400'}`}>
-                                                                                Balance Transfer (BT)
-                                                                            </span>
-                                                                            {loan.loan_type?.includes('Personal Loan') && (
-                                                                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-medium">
-                                                                                    BT Eligible
-                                                                                </span>
-                                                                            )}
-                                                                        </label>
-                                                                        <span className="text-[10px] text-slate-400 font-mono">
-                                                                            {loan.is_balance_transfer ? '✓ EMI Waived from FOIR' : 'Counts toward FOIR'}
-                                                                        </span>
-                                                                    </div>
+                                                        {existingLoans.length > 0 && (
+                                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                                                                <div className="flex items-center justify-between rounded-xl border border-separator-border bg-background-primary-default px-3.5 py-2.5">
+                                                                    <span className="text-caption-1-medium text-text-secondary">Continuing EMIs</span>
+                                                                    <span className="font-mono text-body-semibold text-text-primary tabular-nums">
+                                                                        {formatInr(eligibilityResults.continuingEmis)} / mo
+                                                                    </span>
                                                                 </div>
-                                                            ))}
-                                                        </div>
-                                                    )}
-
-                                                    {/* Obligations Totals */}
-                                                    {existingLoans.length > 0 && (
-                                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs">
-                                                            <div className="p-3 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200/60 dark:border-slate-800 flex items-center justify-between">
-                                                                <span className="text-xs uppercase font-semibold text-slate-400">Total Continuing EMIs</span>
-                                                                <span className="font-mono font-bold text-slate-800 dark:text-slate-200 text-sm">
-                                                                    {formatInr(eligibilityResults.continuingEmis)} / mo
-                                                                </span>
+                                                                <div className="flex items-center justify-between rounded-xl border border-separator-border bg-background-primary-default px-3.5 py-2.5">
+                                                                    <span className="text-caption-1-medium text-text-secondary">Total BT Payoff</span>
+                                                                    <span className="font-mono text-body-semibold text-text-primary tabular-nums">
+                                                                        {formatInr(eligibilityResults.totalBtPayoff)}
+                                                                    </span>
+                                                                </div>
                                                             </div>
-                                                            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-800/40 flex items-center justify-between">
-                                                                <span className="text-xs uppercase font-semibold text-amber-700 dark:text-amber-400">Total BT Payoff</span>
-                                                                <span className="font-mono font-bold text-amber-800 dark:text-amber-300 text-sm">
-                                                                    {formatInr(eligibilityResults.totalBtPayoff)}
-                                                                </span>
-                                                            </div>
-                                                        </div>
-                                                    )}
-                                                </div>
-
-                                                {/* BOTTOM AUDIT TRAIL: Formula Breakdown & Audit Trail */}
-                                                <div className="p-4 rounded-2xl bg-white/70 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60 shadow-sm space-y-3">
-                                                    <div className="flex items-center justify-between">
-                                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
-                                                            <Info className="w-3.5 h-3.5 text-indigo-500" />
-                                                            Formula Breakdown & Audit Trail
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-400 font-mono">Real-time Calculation Audit</span>
+                                                        )}
                                                     </div>
-                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                                                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/60 dark:border-slate-800">
-                                                            <span className="text-[10px] uppercase font-semibold text-slate-400 block">Gross Monthly Capacity ({((eligibilityResults.foirPercent || 0) * 100).toFixed(0)}%)</span>
-                                                            <span className="font-mono text-slate-800 dark:text-slate-200 font-bold text-sm mt-0.5 block">{formatInr(eligibilityResults.totalGrossFoirEmi)}</span>
+
+                                                    {/* Formula Breakdown Strip */}
+                                                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                                                        <div className="rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-3">
+                                                            <span className="text-caption-2-medium text-text-tertiary block">
+                                                                Gross Capacity ({((eligibilityResults.foirPercent || 0) * 100).toFixed(0)}%)
+                                                            </span>
+                                                            <span className="mt-0.5 block font-mono text-body-semibold text-text-primary tabular-nums">
+                                                                {formatInr(eligibilityResults.totalGrossFoirEmi)}
+                                                            </span>
                                                         </div>
-                                                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-900/40 border border-slate-200/60 dark:border-slate-800">
-                                                            <span className="text-[10px] uppercase font-semibold text-slate-400 block">Less Continuing EMIs</span>
-                                                            <span className="font-mono text-red-500 font-bold text-sm mt-0.5 block">-{formatInr(eligibilityResults.continuingEmis)}</span>
+                                                        <div className="rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-3">
+                                                            <span className="text-caption-2-medium text-text-tertiary block">Less Continuing EMIs</span>
+                                                            <span className="mt-0.5 block font-mono text-body-semibold text-text-error-primary tabular-nums">
+                                                                −{formatInr(eligibilityResults.continuingEmis)}
+                                                            </span>
                                                         </div>
-                                                        <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/70 dark:border-indigo-800">
-                                                            <span className="text-[10px] uppercase font-semibold text-indigo-600 dark:text-indigo-400 block">Max Allowed EMI (New Loan)</span>
-                                                            <span className="font-mono text-indigo-700 dark:text-indigo-300 font-bold text-sm mt-0.5 block">{formatInr(eligibilityResults.maxAllowedEmi)}</span>
+                                                        <div className="rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-3">
+                                                            <span className="text-caption-2-medium text-text-tertiary block">Max Allowed EMI</span>
+                                                            <span className="mt-0.5 block font-mono text-body-semibold text-accent-600 tabular-nums">
+                                                                {formatInr(eligibilityResults.maxAllowedEmi)}
+                                                            </span>
                                                         </div>
-                                                        <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800">
-                                                            <span className="text-[10px] uppercase font-semibold text-amber-700 dark:text-amber-400 block">Balance Transfer Deducted</span>
-                                                            <span className="font-mono text-amber-700 dark:text-amber-300 font-bold text-sm mt-0.5 block">{formatInr(eligibilityResults.totalBtPayoff)}</span>
+                                                        <div className="rounded-xl border border-separator-border bg-background-secondary-default px-3.5 py-3">
+                                                            <span className="text-caption-2-medium text-text-tertiary block">BT Deducted</span>
+                                                            <span className="mt-0.5 block font-mono text-body-semibold text-text-primary tabular-nums">
+                                                                {formatInr(eligibilityResults.totalBtPayoff)}
+                                                            </span>
                                                         </div>
                                                     </div>
 
-                                                    {/* Step 6 Form Download Banner */}
-                                                    <div className="p-4 rounded-2xl bg-gradient-to-r from-accent-50/80 via-accent-100/40 to-slate-50 dark:from-slate-800/80 dark:via-accent-950/30 dark:to-slate-800/80 border border-accent-200/80 dark:border-accent-900/40 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 mt-5">
-                                                        <div className="flex items-start gap-3">
-                                                            <div className="w-9 h-9 rounded-xl bg-accent-600/10 dark:bg-accent-500/20 text-accent-600 dark:text-accent-400 flex items-center justify-center shrink-0">
-                                                                <FileDown className="w-5 h-5 stroke-[2.2]" />
-                                                            </div>
-                                                            <div>
-                                                                <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-                                                                    <span>Download Pre-Submission Application Form</span>
-                                                                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-accent-100 dark:bg-accent-900/50 text-accent-700 dark:text-accent-300">Word & PDF</span>
-                                                                </h4>
-                                                                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                                                    Download the complete application including personal, address, banking, and eligibility calculations before final submission.
-                                                                </p>
-                                                            </div>
-                                                        </div>
-                                                        <div className="flex items-center gap-2 shrink-0">
-                                                            <button
+                                                    {/* Compact Application Export Strip */}
+                                                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-secondary-default px-4 py-3">
+                                                        <span className="text-body-2-medium text-text-secondary">Application Copy</span>
+                                                        <div className="flex items-center gap-2">
+                                                            <Button
                                                                 type="button"
+                                                                variant="secondary"
+                                                                size="small"
+                                                                leadingIcon={isExportingDocx ? undefined : RiFileTextLine}
                                                                 disabled={isExportingDocx}
                                                                 onClick={handleDownloadDocx}
-                                                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-accent-400 hover:text-accent-600 transition-all cursor-pointer disabled:opacity-50"
-                                                                title="Download Word Document (.docx)"
                                                             >
-                                                                {isExportingDocx ? <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-600" /> : <FileText className="w-3.5 h-3.5 text-accent-600" />}
-                                                                <span>Word (.docx)</span>
-                                                            </button>
-                                                            <button
+                                                                {isExportingDocx ? 'Exporting...' : 'Word (.docx)'}
+                                                            </Button>
+                                                            <Button
                                                                 type="button"
+                                                                variant="secondary"
+                                                                size="small"
+                                                                leadingIcon={isExportingPdf ? undefined : RiPrinterLine}
                                                                 disabled={isExportingPdf}
                                                                 onClick={handleDownloadPdf}
-                                                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-rose-400 hover:text-rose-600 transition-all cursor-pointer disabled:opacity-50"
-                                                                title="Download / Print PDF"
                                                             >
-                                                                {isExportingPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" /> : <Printer className="w-3.5 h-3.5 text-rose-600" />}
-                                                                <span>Download PDF</span>
-                                                            </button>
+                                                                {isExportingPdf ? 'Exporting...' : 'PDF'}
+                                                            </Button>
                                                         </div>
                                                     </div>
-
                                                 </div>
+                                            )}
 
-                                            </div>
-                                        )}
+                                        </div>
+                                    )}
 
-                                    </div>
-                                )}
-
-                                {/* === STANDARD TEMPLATE SECTIONS (Forex, Insurance, Investments, Consulting) === */}
-                                {!isLoan && (
-                                    <div className="space-y-5">
-                                        
-                                        {/* STANDARD SECTION 1: Profile & Requirements */}
-                                        {activeSectionIndex === 0 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
+                                    {/* === STANDARD TEMPLATE SECTIONS (Forex, Insurance, Investments, Consulting) === */}
+                                    {!isLoan && (
+                                        <div className="space-y-6">
+                                            {/* STANDARD SECTION 1: Profile & Requirements */}
+                                            {activeSectionIndex === 0 && (
                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Customer Name</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="text" value={customerName} onChange={(e) => setCustomerName(formatCustomerName(e.target.value))} placeholder="Full Name" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Customer Name" required>
+                                                        <FormInput
+                                                            type="text"
+                                                            value={customerName}
+                                                            onChange={(e) => setCustomerName(formatCustomerName(e.target.value))}
+                                                            placeholder="Full name"
+                                                            required
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Customer Type</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <select 
-                                                            value={customerType} 
-                                                            onChange={(e) => {
-                                                                setCustomerType(e.target.value);
+                                                    <Field label="Customer Type" required>
+                                                        <BoardSelect
+                                                            ariaLabel="Customer Type"
+                                                            value={customerType}
+                                                            onChange={(val) => {
+                                                                setCustomerType(val);
                                                                 setProduct('');
                                                                 setActiveSectionIndex(0);
-                                                            }} 
-                                                            required 
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 font-medium cursor-pointer"
-                                                        >
-                                                            <option value="">Select Customer Type...</option>
-                                                            <option value="Loans">Loans</option>
-                                                            <option value="Forex">Forex</option>
-                                                            <option value="Insurance">Insurance</option>
-                                                            <option value="Consulting">Consulting</option>
-                                                            <option value="Investments">Investments</option>
-                                                        </select>
-                                                    </div>
+                                                            }}
+                                                            options={customerTypeOptions}
+                                                            placeholder="Select type"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Product</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <select 
-                                                            value={product} 
-                                                            onChange={(e) => setProduct(e.target.value)} 
-                                                            required 
+                                                    <Field label="Product" required>
+                                                        <BoardSelect
+                                                            ariaLabel="Product"
+                                                            value={product}
+                                                            onChange={setProduct}
+                                                            options={productOptions}
+                                                            placeholder={customerType ? 'Select product' : 'Select type first'}
                                                             disabled={!customerType}
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 font-medium cursor-pointer disabled:opacity-50"
-                                                        >
-                                                            <option value="">{customerType ? 'Select Product...' : 'Select Customer Type first'}</option>
-                                                            {availableProducts.map((p: any) => (
-                                                                <option key={p.id} value={p.name}>{p.name}</option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Amount (₹)</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <NumericFormat 
-                                                            customInput={Input}
-                                                            value={amount} 
-                                                            onValueChange={(values) => setAmount(values.value || '')} 
+                                                    <Field label="Amount" required>
+                                                        <NumericFormat
+                                                            customInput={FormInput}
+                                                            prefix="₹"
+                                                            mono
+                                                            value={amount}
+                                                            onValueChange={(values) => setAmount(values.value || '')}
                                                             thousandSeparator=","
                                                             thousandsGroupStyle="lakh"
-                                                            placeholder="e.g. 5,00,000" 
-                                                            required 
-                                                            className="h-11 bg-white/70 dark:bg-slate-800/70 font-mono" 
+                                                            placeholder="5,00,000"
+                                                            required
                                                         />
-                                                    </div>
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Phone Number</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="+91 9876543210" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Phone Number" required>
+                                                        <FormInput
+                                                            type="tel"
+                                                            value={phoneNumber}
+                                                            onChange={(e) => setPhoneNumber(e.target.value)}
+                                                            placeholder="+91 9876543210"
+                                                            required
+                                                            dir="ltr"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Email ID</label>
-                                                        <Input type="email" value={emailId} onChange={(e) => setEmailId(e.target.value)} placeholder="customer@email.com" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
+                                                    <Field label="Email">
+                                                        <FormInput
+                                                            type="email"
+                                                            value={emailId}
+                                                            onChange={(e) => setEmailId(e.target.value)}
+                                                            placeholder="name@email.com"
+                                                            dir="ltr"
+                                                        />
+                                                    </Field>
 
-                                                    <div className="space-y-1.5">
+                                                    <Field label="Association Date">
                                                         <DatePicker
-                                                          label="Association Date"
-                                                          value={associationDate}
-                                                          onChange={(_, dateStr) => setAssociationDate(dateStr)}
-                                                          captionLayout="dropdown"
-                                                          buttonClassName="h-11 bg-white/70 dark:bg-slate-800/70"
+                                                            value={associationDate}
+                                                            onChange={(_, dateStr) => setAssociationDate(dateStr)}
+                                                            captionLayout="dropdown"
                                                         />
-                                                    </div>
+                                                    </Field>
 
-                                                    {/* Channel Partner - Optional */}
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <Landmark className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Channel Partner</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                        </label>
-                                                        <select
+                                                    <Field label="Channel Partner">
+                                                        <BankSelect
+                                                            ariaLabel="Channel Partner"
                                                             value={channelPartner}
-                                                            onChange={(e) => setChannelPartner(e.target.value)}
-                                                            className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 font-medium cursor-pointer shadow-xs"
-                                                        >
-                                                            <option value="">Select Channel Partner Bank / NBFC...</option>
-                                                            {availableChannelPartners.map(cp => (
-                                                                <option key={cp} value={cp}>{cp}</option>
-                                                            ))}
-                                                        </select>
-                                                    </div>
+                                                            onChange={setChannelPartner}
+                                                            banks={availableChannelPartners}
+                                                            placeholder="Select bank / NBFC"
+                                                            emptyLabel="None"
+                                                        />
+                                                    </Field>
 
-                                                    {/* Tracking Number - Optional */}
-                                                    <div className="space-y-1.5 md:col-span-2">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span className="flex items-center gap-1.5">
-                                                                <FileText className="w-3.5 h-3.5 text-indigo-500" />
-                                                                <span>Tracking Number</span>
-                                                            </span>
-                                                            <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                        </label>
-                                                        <Input
+                                                    <Field label="Tracking Number" className="md:col-span-2">
+                                                        <FormInput
                                                             type="text"
                                                             value={trackingNumber}
                                                             onChange={(e) => setTrackingNumber(e.target.value)}
-                                                            placeholder="e.g. Lead / Application Number"
-                                                            className="h-11 bg-white/70 dark:bg-slate-800/70 font-mono"
+                                                            placeholder="Lead / file number"
+                                                            dir="ltr"
+                                                            mono
                                                         />
-                                                    </div>
+                                                    </Field>
                                                 </div>
-                                            </div>
-                                        )}
+                                            )}
 
-                                        {/* STANDARD / FOREX SECTION 2: Address */}
-                                        {activeSectionIndex === 1 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
-                                                <div className="space-y-1.5">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span>Street Address / House No.</span>
-                                                        <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                    </label>
-                                                    <Input type="text" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House No, Road, Locality" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                </div>
+                                            {/* STANDARD / FOREX SECTION 2: Address */}
+                                            {activeSectionIndex === 1 && (
+                                                <div className="space-y-6">
+                                                    <div className="space-y-4">
+                                                        <Field label="Street / House No." required>
+                                                            <FormInput
+                                                                type="text"
+                                                                value={address}
+                                                                onChange={(e) => setAddress(e.target.value)}
+                                                                placeholder="House no., road, locality"
+                                                                required
+                                                            />
+                                                        </Field>
 
-                                                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>Pincode</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="text" value={pincode} onChange={(e) => handlePincodeChange(e.target.value)} placeholder="e.g. 795001" maxLength={6} required className="h-11 font-mono bg-white/70 dark:bg-slate-800/70" />
+                                                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                                                            <Field label="Pincode" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={pincode}
+                                                                    onChange={(e) => handlePincodeChange(e.target.value)}
+                                                                    placeholder="795001"
+                                                                    maxLength={6}
+                                                                    required
+                                                                    dir="ltr"
+                                                                    mono
+                                                                />
+                                                            </Field>
+                                                            <Field label="City" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={city}
+                                                                    onChange={(e) => setCity(e.target.value)}
+                                                                    placeholder="City / town"
+                                                                    required
+                                                                />
+                                                            </Field>
+                                                            <Field label="District" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={district}
+                                                                    onChange={(e) => setDistrict(e.target.value)}
+                                                                    placeholder="District"
+                                                                    required
+                                                                />
+                                                            </Field>
+                                                            <Field label="State" required>
+                                                                <FormInput
+                                                                    type="text"
+                                                                    value={state}
+                                                                    onChange={(e) => setState(e.target.value)}
+                                                                    placeholder="State"
+                                                                    required
+                                                                />
+                                                            </Field>
+                                                        </div>
                                                     </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>City</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="text" value={city} onChange={(e) => setCity(e.target.value)} placeholder="City / Town" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>District</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="text" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder="District" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                            <span>State</span>
-                                                            <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                        </label>
-                                                        <Input type="text" value={state} onChange={(e) => setState(e.target.value)} placeholder="State" required className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-                                                </div>
 
-                                                {/* For Forex: include Staff Signature, Sourcing Partner and Manager */}
-                                                {isForex && (
-                                                    <>
-                                                        <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span>Your Name (Data Enterer)</span>
-                                                                <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                            </label>
-                                                            <div className="relative" ref={employeeDropdownRef}>
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        if (!isEmployeeDropdownOpen && employeeDropdownRef.current) {
-                                                                            const rect = employeeDropdownRef.current.getBoundingClientRect();
-                                                                            const spaceBelow = window.innerHeight - rect.bottom;
-                                                                            setDropdownPosition(spaceBelow < 320 ? 'top' : 'bottom');
-                                                                        }
-                                                                        setIsEmployeeDropdownOpen(!isEmployeeDropdownOpen);
-                                                                    }}
-                                                                    className="flex items-center justify-between h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-sm"
+                                                    {isForex && (
+                                                        <div className="space-y-4 border-t border-separator-border pt-5">
+                                                            <SectionHeading title="Assignment" icon={RiUserFollowLine} accent="cyan" />
+                                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                                <Field label="Data Enterer" required>
+                                                                    <BoardSelect
+                                                                        ariaLabel="Data Enterer"
+                                                                        value={entryPersonName}
+                                                                        onChange={setEntryPersonName}
+                                                                        options={employeeOptions}
+                                                                        placeholder="Select your name"
+                                                                    />
+                                                                </Field>
+
+                                                                <Field
+                                                                    label="Consultant"
+                                                                    trailing={
+                                                                        <span className="text-caption-2-medium text-text-tertiary tabular-nums">
+                                                                            {branchConsultants.length} in {entryLocation}
+                                                                        </span>
+                                                                    }
                                                                 >
-                                                                    <span className={entryPersonName ? 'text-slate-900 dark:text-white font-medium' : 'text-slate-400'}>
-                                                                        {entryPersonName || 'Select your name...'}
+                                                                    <BoardSelect
+                                                                        ariaLabel="Consultant"
+                                                                        value={consultantName}
+                                                                        onChange={setConsultantName}
+                                                                        options={consultantSelectOptions}
+                                                                        placeholder="Direct / Walk-in"
+                                                                        emptyLabel="Direct / Walk-in"
+                                                                    />
+                                                                </Field>
+
+                                                                <Field label="Reporting Manager" className="md:col-span-2">
+                                                                    <BoardSelect
+                                                                        ariaLabel="Reporting Manager"
+                                                                        value={managerName}
+                                                                        onChange={setManagerName}
+                                                                        options={managerSelectOptions}
+                                                                        placeholder="Select manager"
+                                                                        emptyLabel="None"
+                                                                    />
+                                                                </Field>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+
+                                            {/* STANDARD SECTION 3: Income & Author (Excluded for Forex) */}
+                                            {!isForex && activeSectionIndex === 2 && (
+                                                <div className="space-y-6">
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <Field label="Income Type">
+                                                            <BoardSelect
+                                                                ariaLabel="Income Type"
+                                                                value={incomeType}
+                                                                onChange={setIncomeType}
+                                                                options={incomeTypeOptions}
+                                                                placeholder="Select type"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Company / Firm">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={companyName}
+                                                                onChange={(e) => setCompanyName(e.target.value)}
+                                                                placeholder="Company or firm name"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Yearly Income Range" className="md:col-span-2">
+                                                            <BoardSelect
+                                                                ariaLabel="Yearly Income Range"
+                                                                value={yearlyIncomeRange}
+                                                                onChange={setYearlyIncomeRange}
+                                                                options={yearlyIncomeOptions}
+                                                                placeholder="Select range"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Birthday">
+                                                            <DatePicker
+                                                                value={birthday}
+                                                                onChange={(_, dateStr) => setBirthday(dateStr)}
+                                                                captionLayout="dropdown"
+                                                            />
+                                                        </Field>
+
+                                                        <Field label="Anniversary">
+                                                            <DatePicker
+                                                                value={anniversary}
+                                                                onChange={(_, dateStr) => setAnniversary(dateStr)}
+                                                                captionLayout="dropdown"
+                                                            />
+                                                        </Field>
+                                                    </div>
+
+                                                    <div className="space-y-4 border-t border-separator-border pt-5">
+                                                        <SectionHeading title="Assignment" icon={RiUserFollowLine} accent="cyan" />
+                                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                            <Field label="Data Enterer" required>
+                                                                <BoardSelect
+                                                                    ariaLabel="Data Enterer"
+                                                                    value={entryPersonName}
+                                                                    onChange={setEntryPersonName}
+                                                                    options={employeeOptions}
+                                                                    placeholder="Select your name"
+                                                                />
+                                                            </Field>
+
+                                                            <Field
+                                                                label="Consultant"
+                                                                trailing={
+                                                                    <span className="text-caption-2-medium text-text-tertiary tabular-nums">
+                                                                        {branchConsultants.length} in {entryLocation}
                                                                     </span>
-                                                                    <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${isEmployeeDropdownOpen ? 'rotate-180' : ''}`} />
-                                                                </button>
-                                                                
-                                                                {isEmployeeDropdownOpen && (
-                                                                    <>
-                                                                        <div className="fixed inset-0 z-40" onClick={() => setIsEmployeeDropdownOpen(false)}></div>
-                                                                        <div className={`absolute ${dropdownPosition === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2'} left-0 w-full bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-100 dark:border-slate-700 py-2 z-50 max-h-[260px] overflow-y-auto`}>
-                                                                            {employees.map(name => (
-                                                                                <button
-                                                                                    key={name}
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        setEntryPersonName(name);
-                                                                                        setIsEmployeeDropdownOpen(false);
-                                                                                    }}
-                                                                                    className={`w-full text-left px-4 py-2 text-sm transition-colors ${entryPersonName === name ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-medium' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
-                                                                                >
-                                                                                    {name}
-                                                                                </button>
-                                                                            ))}
-                                                                        </div>
-                                                                    </>
-                                                                )}
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Sourcing Consultant Dropdown (Forex) */}
-                                                        <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span className="flex items-center gap-1.5">
-                                                                    <UserCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                                    <span>Consultant / Sourcing Partner</span>
-                                                                </span>
-                                                                <span className="text-[10px] text-slate-400 font-normal">Optional / Walk-in</span>
-                                                            </label>
-                                                            <select
-                                                                value={consultantName}
-                                                                onChange={(e) => setConsultantName(e.target.value)}
-                                                                className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
-                                                            >
-                                                                <option value="">Direct / Walk-in (No Consultant)</option>
-                                                                {branchConsultants.length > 0 && (
-                                                                    <optgroup label={`${entryLocation || 'Branch'} Connectors (${branchConsultants.length})`}>
-                                                                        {branchConsultants.map(c => (
-                                                                            <option key={c.name} value={c.name}>
-                                                                                {c.name}
-                                                                            </option>
-                                                                        ))}
-                                                                    </optgroup>
-                                                                )}
-                                                            </select>
-                                                            <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 pt-0.5">
-                                                                <span>Showing connectors for <strong className="text-slate-600 dark:text-slate-300 font-medium">{entryLocation}</strong></span>
-                                                                <span className="font-medium text-indigo-600 dark:text-indigo-400">{branchConsultants.length} available</span>
-                                                            </div>
-                                                        </div>
-
-                                                        {/* Reporting Branch Manager Dropdown (Forex) */}
-                                                        <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                                <span className="flex items-center gap-1.5">
-                                                                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                                    <span>Branch Manager / Reporting Manager</span>
-                                                                </span>
-                                                                <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                            </label>
-                                                            <select
-                                                                value={managerName}
-                                                                onChange={(e) => setManagerName(e.target.value)}
-                                                                className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
-                                                            >
-                                                                <option value="">Select Manager...</option>
-                                                                {managerOptions.map(m => (
-                                                                    <option key={m} value={m}>{m}</option>
-                                                                ))}
-                                                            </select>
-                                                        </div>
-                                                    </>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {/* STANDARD SECTION 3: Income & Author (Excluded for Forex) */}
-                                        {!isForex && activeSectionIndex === 2 && (
-                                            <div className="space-y-4 animate-in fade-in duration-200">
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Income Type</label>
-                                                        <select value={incomeType} onChange={(e) => setIncomeType(e.target.value)} className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
-                                                            <option value="">Select Type...</option>
-                                                            <option value="Salary - Government">Salary - Government</option>
-                                                            <option value="Salary - Private">Salary - Private</option>
-                                                            <option value="Business">Business</option>
-                                                            <option value="SEP - Business">SEP - Business</option>
-                                                            <option value="SEP - Government Salary">SEP - Government Salary</option>
-                                                            <option value="SEP - Private Salary">SEP - Private Salary</option>
-                                                            <option value="Others">Others</option>
-                                                        </select>
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Company Name</label>
-                                                        <Input type="text" value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company / Firm Name" className="h-11 bg-white/70 dark:bg-slate-800/70" />
-                                                    </div>
-                                                    <div className="space-y-1.5 md:col-span-2">
-                                                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider">Yearly Income Range (INR)</label>
-                                                        <select value={yearlyIncomeRange} onChange={(e) => setYearlyIncomeRange(e.target.value)} className="w-full h-11 bg-white/70 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
-                                                            <option value="">Select Range...</option>
-                                                            <option value="Below 2.5L">Below 2.5L</option>
-                                                            <option value="2.5L - 5L">2.5L - 5L</option>
-                                                            <option value="5L - 10L">5L - 10L</option>
-                                                            <option value="10L - 20L">10L - 20L</option>
-                                                            <option value="Above 20L">Above 20L</option>
-                                                        </select>
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <DatePicker
-                                                          label="Birthday"
-                                                          value={birthday}
-                                                          onChange={(_, dateStr) => setBirthday(dateStr)}
-                                                          captionLayout="dropdown"
-                                                          buttonClassName="h-11 bg-white/70 dark:bg-slate-800/70"
-                                                        />
-                                                    </div>
-                                                    <div className="space-y-1.5">
-                                                        <DatePicker
-                                                          label="Anniversary"
-                                                          value={anniversary}
-                                                          onChange={(_, dateStr) => setAnniversary(dateStr)}
-                                                          captionLayout="dropdown"
-                                                          buttonClassName="h-11 bg-white/70 dark:bg-slate-800/70"
-                                                        />
-                                                    </div>
-                                                </div>
-
-                                                <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span>Your Name (Data Enterer)</span>
-                                                        <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                                    </label>
-                                                    <div className="relative" ref={employeeDropdownRef}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                if (!isEmployeeDropdownOpen && employeeDropdownRef.current) {
-                                                                    const rect = employeeDropdownRef.current.getBoundingClientRect();
-                                                                    const spaceBelow = window.innerHeight - rect.bottom;
-                                                                    setDropdownPosition(spaceBelow < 320 ? 'top' : 'bottom');
                                                                 }
-                                                                setIsEmployeeDropdownOpen(!isEmployeeDropdownOpen);
-                                                            }}
-                                                            className="flex items-center justify-between h-11 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white/70 dark:bg-slate-800/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-sm"
-                                                        >
-                                                            <span className={entryPersonName ? 'text-slate-900 dark:text-white font-medium' : 'text-slate-400'}>
-                                                                {entryPersonName || 'Select your name...'}
-                                                            </span>
-                                                            <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${isEmployeeDropdownOpen ? 'rotate-180' : ''}`} />
-                                                        </button>
-                                                        
-                                                        {isEmployeeDropdownOpen && (
-                                                            <>
-                                                                <div className="fixed inset-0 z-40" onClick={() => setIsEmployeeDropdownOpen(false)}></div>
-                                                                <div className={`absolute ${dropdownPosition === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2'} left-0 w-full bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-100 dark:border-slate-700 py-2 z-50 max-h-[260px] overflow-y-auto`}>
-                                                                    {employees.map(name => (
-                                                                        <button
-                                                                            key={name}
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                setEntryPersonName(name);
-                                                                                setIsEmployeeDropdownOpen(false);
-                                                                            }}
-                                                                            className={`w-full text-left px-4 py-2 text-sm transition-colors ${entryPersonName === name ? 'bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 font-medium' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700'}`}
-                                                                        >
-                                                                            {name}
-                                                                        </button>
-                                                                    ))}
-                                                                </div>
-                                                            </>
-                                                        )}
+                                                            >
+                                                                <BoardSelect
+                                                                    ariaLabel="Consultant"
+                                                                    value={consultantName}
+                                                                    onChange={setConsultantName}
+                                                                    options={consultantSelectOptions}
+                                                                    placeholder="Direct / Walk-in"
+                                                                    emptyLabel="Direct / Walk-in"
+                                                                />
+                                                            </Field>
+
+                                                            <Field label="Reporting Manager" className="md:col-span-2">
+                                                                <BoardSelect
+                                                                    ariaLabel="Reporting Manager"
+                                                                    value={managerName}
+                                                                    onChange={setManagerName}
+                                                                    options={managerSelectOptions}
+                                                                    placeholder="Select manager"
+                                                                    emptyLabel="None"
+                                                                />
+                                                            </Field>
+                                                        </div>
                                                     </div>
                                                 </div>
+                                            )}
+                                        </div>
+                                    )}
 
-                                                {/* Sourcing Consultant Dropdown (Standard) */}
-                                                <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span className="flex items-center gap-1.5">
-                                                            <UserCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                            <span>Consultant / Sourcing Partner</span>
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-400 font-normal">Optional / Walk-in</span>
-                                                    </label>
-                                                    <select
-                                                        value={consultantName}
-                                                        onChange={(e) => setConsultantName(e.target.value)}
-                                                        className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
+                                    {/* Bottom Stepper Navigation Controls */}
+                                    <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-separator-border pt-5">
+                                        <Button
+                                            type="button"
+                                            variant="secondary"
+                                            size="medium"
+                                            leadingIcon={RiArrowLeftSLine}
+                                            onClick={handlePrevSection}
+                                        >
+                                            {activeSectionIndex === 0 ? 'Back to PAN' : 'Previous'}
+                                        </Button>
+
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            {(activeSectionIndex >= 3 || activeSectionIndex === sections.length - 1) && (
+                                                <div className="flex items-center gap-1.5 me-1">
+                                                    <Button
+                                                        type="button"
+                                                        variant="secondary"
+                                                        size="medium"
+                                                        leadingIcon={isExportingDocx ? undefined : RiFileTextLine}
+                                                        disabled={isExportingDocx}
+                                                        onClick={handleDownloadDocx}
+                                                        title="Download Word (.docx)"
                                                     >
-                                                        <option value="">Direct / Walk-in (No Consultant)</option>
-                                                        {branchConsultants.length > 0 && (
-                                                            <optgroup label={`${entryLocation || 'Branch'} Connectors (${branchConsultants.length})`}>
-                                                                {branchConsultants.map(c => (
-                                                                    <option key={c.name} value={c.name}>
-                                                                        {c.name}
-                                                                    </option>
-                                                                ))}
-                                                            </optgroup>
-                                                        )}
-                                                    </select>
-                                                    <div className="flex items-center justify-between text-[11px] text-slate-400 px-1 pt-0.5">
-                                                        <span>Showing connectors for <strong className="text-slate-600 dark:text-slate-300 font-medium">{entryLocation}</strong></span>
-                                                        <span className="font-medium text-indigo-600 dark:text-indigo-400">{branchConsultants.length} available</span>
-                                                    </div>
-                                                </div>
-
-                                                {/* Reporting Branch Manager Dropdown (Standard) */}
-                                                <div className="space-y-2 pt-3 border-t border-slate-200/60 dark:border-slate-700/60">
-                                                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 uppercase tracking-wider flex items-center justify-between">
-                                                        <span className="flex items-center gap-1.5">
-                                                            <ShieldCheck className="w-3.5 h-3.5 text-indigo-500" />
-                                                            <span>Branch Manager / Reporting Manager</span>
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-400 font-normal">Optional</span>
-                                                    </label>
-                                                    <select
-                                                        value={managerName}
-                                                        onChange={(e) => setManagerName(e.target.value)}
-                                                        className="w-full h-11 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50 shadow-xs"
+                                                        {isExportingDocx ? 'Exporting' : 'Word'}
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        variant="secondary"
+                                                        size="medium"
+                                                        leadingIcon={isExportingPdf ? undefined : RiPrinterLine}
+                                                        disabled={isExportingPdf}
+                                                        onClick={handleDownloadPdf}
+                                                        title="Download PDF"
                                                     >
-                                                        <option value="">Select Manager...</option>
-                                                        {managerOptions.map(m => (
-                                                            <option key={m} value={m}>{m}</option>
-                                                        ))}
-                                                    </select>
+                                                        {isExportingPdf ? 'Exporting' : 'PDF'}
+                                                    </Button>
                                                 </div>
-                                            </div>
-                                        )}
+                                            )}
 
-                                    </div>
-                                )}
-
-                                {/* Bottom Stepper Navigation Controls */}
-                                <div className="flex items-center justify-between gap-3 pt-4 border-t border-slate-200/60 dark:border-slate-800 mt-6">
-                                    <Button 
-                                        type="button" 
-                                        variant="secondary"
-                                        onClick={handlePrevSection}
-                                        className="h-11 px-4 rounded-xl flex items-center gap-1.5 text-xs font-semibold"
-                                    >
-                                        <ChevronLeft className="w-4 h-4" />
-                                        <span>{activeSectionIndex === 0 ? 'Back to PAN' : 'Previous'}</span>
-                                    </Button>
-
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        {/* Download Form Options (Available at Step 4, Step 5, Step 6, or Final Step) */}
-                                        {(activeSectionIndex >= 3 || activeSectionIndex === sections.length - 1) && (
-                                            <div className="flex items-center gap-1.5 mr-1">
-                                                <button
+                                            {isLoan && (activeSectionIndex === 3 || activeSectionIndex === 4) && (
+                                                <Button
                                                     type="button"
-                                                    disabled={isExportingDocx}
-                                                    onClick={handleDownloadDocx}
-                                                    className="inline-flex items-center gap-1.5 h-11 px-3.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-accent-400 hover:text-accent-600 transition-all cursor-pointer disabled:opacity-50"
-                                                    title="Download filled customer application as Microsoft Word (.docx)"
+                                                    variant="amber"
+                                                    size="medium"
+                                                    leadingIcon={RiUserFollowLine}
+                                                    disabled={isLoading}
+                                                    onClick={handleDirectSaveCustomer}
                                                 >
-                                                    {isExportingDocx ? (
-                                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-accent-600" />
-                                                    ) : (
-                                                        <FileText className="w-3.5 h-3.5 text-accent-600" />
-                                                    )}
-                                                    <span className="hidden sm:inline">Word</span>
-                                                    <span className="sm:hidden">Doc</span>
-                                                </button>
-                                                <button
+                                                    Save Profile Now
+                                                </Button>
+                                            )}
+
+                                            {activeSectionIndex < sections.length - 1 ? (
+                                                <Button
+                                                    key="btn-next-section"
                                                     type="button"
-                                                    disabled={isExportingPdf}
-                                                    onClick={handleDownloadPdf}
-                                                    className="inline-flex items-center gap-1.5 h-11 px-3.5 rounded-xl text-xs font-semibold bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 shadow-xs hover:border-rose-400 hover:text-rose-600 transition-all cursor-pointer disabled:opacity-50"
-                                                    title="Download or Print filled customer application as PDF"
+                                                    variant="primary"
+                                                    size="medium"
+                                                    trailingIcon={RiArrowRightSLine}
+                                                    onClick={handleNextSection}
                                                 >
-                                                    {isExportingPdf ? (
-                                                        <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-600" />
-                                                    ) : (
-                                                        <Printer className="w-3.5 h-3.5 text-rose-600" />
-                                                    )}
-                                                    <span>PDF</span>
-                                                </button>
-                                            </div>
-                                        )}
-
-                                        {/* Option to Save & Submit early after Step 4 or Step 5 for Loan customers */}
-                                        {isLoan && (activeSectionIndex === 3 || activeSectionIndex === 4) && (
-                                            <button
-                                                type="button"
-                                                disabled={isLoading}
-                                                onClick={handleDirectSaveCustomer}
-                                                className="group inline-flex items-center gap-2 h-11 px-4 sm:px-5 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-md shadow-emerald-600/25 active:scale-[0.97] transition-all duration-150 cursor-pointer select-none disabled:opacity-50"
-                                                title="Save customer profile now and record reason for skipping remaining steps"
-                                            >
-                                                <span className="w-5 h-5 rounded-lg bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0 shadow-2xs group-hover:scale-110 transition-all duration-200">
-                                                    <UserCheck className="w-3.5 h-3.5 stroke-[2.2]" />
-                                                </span>
-                                                <span className="tracking-tight">Save New Customer Profile</span>
-                                            </button>
-                                        )}
-
-                                        {activeSectionIndex < sections.length - 1 ? (
-                                            <Button 
-                                                key="btn-next-section"
-                                                type="button" 
-                                                onClick={handleNextSection}
-                                                className="h-11 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 text-xs font-semibold shadow-md"
-                                            >
-                                                <span>Continue to {sections[activeSectionIndex + 1]?.shortTitle}</span>
-                                                <ChevronRight className="w-4 h-4" />
-                                            </Button>
-                                        ) : (
-                                            <Button 
-                                                key="btn-submit-profile"
-                                                type="submit" 
-                                                disabled={isLoading}
-                                                className="h-11 px-8 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs tracking-wide shadow-lg flex items-center gap-2"
-                                            >
-                                                {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : (
-                                                    <><span>Submit Customer Profile</span><Check className="w-4 h-4" /></>
-                                                )}
-                                            </Button>
-                                        )}
+                                                    Continue to {sections[activeSectionIndex + 1]?.shortTitle}
+                                                </Button>
+                                            ) : (
+                                                <Button
+                                                    key="btn-submit-profile"
+                                                    type="submit"
+                                                    variant="primary"
+                                                    size="medium"
+                                                    trailingIcon={isLoading ? undefined : RiCheckLine}
+                                                    disabled={isLoading}
+                                                >
+                                                    {isLoading ? <SpinnerGlyph size="sm" className="text-current" /> : 'Submit Profile'}
+                                                </Button>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
 
                             </div>
                         )}
-                        
+
                     </form>
                 )}
 
@@ -5240,94 +4933,62 @@ export default function CustomerDataEntryPage() {
                     hasPanData={Boolean(scannedPan?.fullName || scannedPan?.dob || scannedPan?.idNumber)}
                 />
 
-                {/* Skip Loan Eligibility Confirmation & Remarks Modal */}
-                {isEarlySaveModalOpen && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs animate-in fade-in duration-200">
-                        <div className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl p-6 shadow-2xl border border-slate-200 dark:border-slate-800 space-y-4">
-                            
-                            {/* Alert Header */}
-                            <div className="flex items-start gap-3.5 border-b border-slate-100 dark:border-slate-800 pb-4">
-                                <div className="w-10 h-10 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 border border-amber-500/20">
-                                    <AlertCircle className="w-5 h-5 stroke-[2.2]" />
-                                </div>
-                                <div>
-                                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                                        {incomeCategory === 'business' ? 'Save Business Customer Profile?' : 'Skip Loan Eligibility Calculation?'}
-                                    </h3>
-                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                                        {incomeCategory === 'business'
-                                            ? 'Business income underwriting logic is yet to be received from the team. Step 5 & 6 are bypassed. Please record remarks to register this profile.'
-                                            : 'You are saving this loan applicant at Step 4. Step 5 (Banking Details) and Step 6 (Eligibility & FOIR Engine) will be skipped. Please record your reason below.'}
-                                    </p>
-                                </div>
-                            </div>
-
-                            {/* Remarks / Reason for Skipping Field */}
-                            <div className="space-y-1.5 pt-1">
-                                <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wide flex items-center justify-between">
-                                    <span>Reason for Skipping Eligibility</span>
-                                    <span className="text-[10px] text-red-500 font-bold">*Mandatory Remarks</span>
-                                </label>
-                                <textarea
-                                    value={eligibilitySkipReason}
-                                    onChange={(e) => setEligibilitySkipReason(e.target.value)}
-                                    placeholder="Please specify why eligibility was not calculated (e.g. preliminary KYC onboarding only, offline banking approval underway, applicant will provide salary slips/ITR next week)..."
-                                    rows={3}
-                                    required
-                                    className="w-full p-3 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/50 resize-none font-medium placeholder:font-normal placeholder:text-slate-400 leading-relaxed"
-                                />
-                            </div>
-
-                            {/* Staff Member (Data Enterer) */}
-                            <div className="space-y-1.5">
-                                <label className="text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wide flex items-center justify-between">
-                                    <span>Your Name (Data Enterer)</span>
-                                    <span className="text-[10px] text-red-500 font-bold">*Mandatory</span>
-                                </label>
-                                <select
-                                    value={entryPersonName}
-                                    onChange={(e) => setEntryPersonName(e.target.value)}
-                                    className="w-full h-11 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                                >
-                                    <option value="">Select your name...</option>
-                                    {employees.map(name => (
-                                        <option key={name} value={name}>{name}</option>
-                                    ))}
-                                </select>
-                            </div>
-
-                            {/* Action Buttons with Theme Styling */}
-                            <div className="flex flex-col sm:flex-row items-center justify-end gap-2.5 pt-3 border-t border-slate-100 dark:border-slate-800">
-                                <Button
-                                    type="button"
-                                    variant="secondary"
-                                    onClick={() => setIsEarlySaveModalOpen(false)}
-                                    className="w-full sm:w-auto h-10 px-4 rounded-xl text-xs font-semibold"
-                                >
-                                    Cancel & Continue Form
+                {/* Skip Loan Eligibility Modal (BoardUI Modal) */}
+                <Modal
+                    isOpen={isEarlySaveModalOpen}
+                    onOpenChange={setIsEarlySaveModalOpen}
+                    size="md"
+                >
+                    {({ close }) => (
+                        <>
+                            <ModalHeader
+                                title={incomeCategory === 'business' ? 'Save Business Profile' : 'Skip Eligibility Calculation'}
+                                description={
+                                    incomeCategory === 'business'
+                                        ? 'Record remarks and your name to save.'
+                                        : 'Record a reason for skipping Steps 5 & 6.'
+                                }
+                                icon={RiErrorWarningLine}
+                                tone="default"
+                            />
+                            <ModalBody className="space-y-4">
+                                <Field label="Reason" required>
+                                    <FormTextarea
+                                        value={eligibilitySkipReason}
+                                        onChange={(e) => setEligibilitySkipReason(e.target.value)}
+                                        placeholder="Reason for saving without eligibility..."
+                                        rows={3}
+                                        required
+                                    />
+                                </Field>
+                                <Field label="Data Enterer" required>
+                                    <BoardSelect
+                                        ariaLabel="Data Enterer"
+                                        value={entryPersonName}
+                                        onChange={setEntryPersonName}
+                                        options={employeeOptions}
+                                        placeholder="Select your name"
+                                    />
+                                </Field>
+                            </ModalBody>
+                            <ModalFooter>
+                                <Button type="button" variant="secondary" onClick={close}>
+                                    Cancel
                                 </Button>
                                 <Button
                                     type="button"
                                     variant="amber"
-                                    size="medium"
+                                    trailingIcon={isLoading ? undefined : RiCheckLine}
                                     disabled={!entryPersonName || !eligibilitySkipReason.trim() || isLoading}
                                     onClick={() => executeCustomerSave(entryPersonName, eligibilitySkipReason.trim())}
-                                    className="w-full sm:w-auto h-10 px-5 text-caption-1-semibold flex items-center justify-center gap-2"
                                 >
-                                    {isLoading ? (
-                                        <Loader2 className="w-4 h-4 animate-spin" />
-                                    ) : (
-                                        <>
-                                            <span>Confirm & Save Profile</span>
-                                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
-                                        </>
-                                    )}
+                                    {isLoading ? <SpinnerGlyph size="sm" className="text-current" /> : 'Confirm & Save'}
                                 </Button>
-                            </div>
-                        </div>
-                    </div>
-                )}
-            </LiquidGlassCard>
+                            </ModalFooter>
+                        </>
+                    )}
+                </Modal>
+            </div>
         </div>
     );
 }

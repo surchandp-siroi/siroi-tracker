@@ -107,6 +107,21 @@ const isValidProjectionRecord = (proj: any): boolean => {
     return reason === 'Holiday';
 };
 
+const ADMIN_RELOG_PROJECTION_EMAILS = new Set([
+    'executive@siroiforex.com',
+    'sharjuthoudam@siroiforex.com',
+    'surchanddsingh@siroiforex.com',
+]);
+
+const isAdminReloggedEmail = (email?: string | null): boolean =>
+    ADMIN_RELOG_PROJECTION_EMAILS.has((email || '').toLowerCase().trim());
+
+const isReloggedProjectionRecord = (proj: any): boolean => {
+    if (!isValidProjectionRecord(proj)) return false;
+    if (isAdminReloggedEmail(proj.authorEmail)) return true;
+    return Array.isArray(proj.items) && proj.items.some((it: any) => Boolean(it?.isRelogged));
+};
+
 const normalizeEmployeeName = (raw?: string | null): string => {
     const trimmed = (raw || '').trim();
     if (!trimmed) return '';
@@ -439,6 +454,7 @@ export default function DataEntryTerminal() {
 
     // Projection states
     const [isProjectionLodged, setIsProjectionLodged] = useState(false);
+    const [isProjectionRelogged, setIsProjectionRelogged] = useState(false);
     const [lodgedProjectionAmount, setLodgedProjectionAmount] = useState(0);
     const [isProjectionModalOpen, setIsProjectionModalOpen] = useState(false);
     const [projectionInputs, setProjectionInputs] = useState<Record<string, number>>({
@@ -1165,6 +1181,7 @@ export default function DataEntryTerminal() {
 
                     if (isValidProjectionRecord(data._proj)) {
                         setIsProjectionLodged(true);
+                        setIsProjectionRelogged(isReloggedProjectionRecord(data._proj));
                         setLodgedProjectionAmount(data._proj.totalAmount || 0);
 
                         const fetchedInputs = { Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 };
@@ -1178,6 +1195,7 @@ export default function DataEntryTerminal() {
                         setProjectionInputs(fetchedInputs);
                     } else {
                         setIsProjectionLodged(false);
+                        setIsProjectionRelogged(false);
                         setLodgedProjectionAmount(0);
                         setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
                     }
@@ -1249,6 +1267,7 @@ export default function DataEntryTerminal() {
 
                         if (isValidProjectionRecord(projectionData)) {
                             setIsProjectionLodged(true);
+                            setIsProjectionRelogged(isReloggedProjectionRecord(projectionData));
                             setLodgedProjectionAmount(projectionData.totalAmount || 0);
 
                             const fetchedInputs = { Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 };
@@ -1262,6 +1281,7 @@ export default function DataEntryTerminal() {
                             setProjectionInputs(fetchedInputs);
                         } else {
                             setIsProjectionLodged(false);
+                            setIsProjectionRelogged(false);
                             setLodgedProjectionAmount(0);
                             setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
                         }
@@ -1303,9 +1323,11 @@ export default function DataEntryTerminal() {
                         if (validProjectionEntries.length > 0) {
                             const totalProj = validProjectionEntries.reduce((sum: number, p: any) => sum + (Number(p.totalAmount) || 0), 0);
                             setIsProjectionLodged(true);
+                            setIsProjectionRelogged(validProjectionEntries.every(isReloggedProjectionRecord));
                             setLodgedProjectionAmount(totalProj);
                         } else {
                             setIsProjectionLodged(false);
+                            setIsProjectionRelogged(false);
                             setLodgedProjectionAmount(0);
                         }
                     }
@@ -1316,6 +1338,7 @@ export default function DataEntryTerminal() {
                     setCurrentEntryId(null);
                     setEntryCreatedAt(null);
                     setIsProjectionLodged(false);
+                    setIsProjectionRelogged(false);
                     setLodgedProjectionAmount(0);
                     setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
                 }
@@ -2287,6 +2310,8 @@ export default function DataEntryTerminal() {
                 return;
             }
 
+            const reloggedByAdmin = isAdminReloggedEmail(user?.email);
+
             const payload = {
                 branchId: activeBranchId,
                 entryDate: dateStr,
@@ -2305,7 +2330,8 @@ export default function DataEntryTerminal() {
                         product: prod,
                         projectionAmt: amt || 0,
                         amount: amt || 0,
-                        reason: projectionReason
+                        reason: projectionReason,
+                        ...(reloggedByAdmin ? { isRelogged: true } : {}),
                     };
                 }),
                 totalAmount: totalProjectionAmtInput,
@@ -2337,10 +2363,18 @@ export default function DataEntryTerminal() {
 
             fetchCache.current = {};
             setSuccess("Daily Projection lodged successfully.");
-            toast.saved(isProjectionLodged ? 'Daily projection updated' : 'Daily projection lodged', {
-                description: `${resolvedBranchDisplay} · ₹${totalProjectionAmtInput.toLocaleString('en-IN')}`,
-            });
+            toast.saved(
+                reloggedByAdmin
+                    ? 'Daily projection re-logged'
+                    : isProjectionLodged
+                        ? 'Daily projection updated'
+                        : 'Daily projection lodged',
+                {
+                    description: `${resolvedBranchDisplay} · ₹${totalProjectionAmtInput.toLocaleString('en-IN')}`,
+                },
+            );
             setIsProjectionLodged(true);
+            setIsProjectionRelogged(reloggedByAdmin);
             setLodgedProjectionAmount(totalProjectionAmtInput);
             setIsProjectionModalOpen(false);
             setRefreshTrigger(p => p + 1);
@@ -3140,9 +3174,15 @@ export default function DataEntryTerminal() {
                                 </p>
 
                                 {isProjectionLodged ? (
-                                    <span className="shrink-0 text-caption-1-semibold text-status-lime-text">
-                                        Logged
-                                    </span>
+                                    isProjectionRelogged ? (
+                                        <span className="shrink-0 text-caption-1-semibold text-status-rose-text">
+                                            Re-logged
+                                        </span>
+                                    ) : (
+                                        <span className="shrink-0 text-caption-1-semibold text-status-lime-text">
+                                            Logged
+                                        </span>
+                                    )
                                 ) : (() => {
                                     const now = new Date();
                                     const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;

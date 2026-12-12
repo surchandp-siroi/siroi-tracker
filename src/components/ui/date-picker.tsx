@@ -5,17 +5,12 @@ import {
   parseDate,
   today,
 } from "@internationalized/date";
-import { Calendar as CalendarIcon, X } from "lucide-react";
+import { RiCalendarLine } from "@remixicon/react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Popover, PopoverTrigger } from "@/components/ui/popover";
-import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
-
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
+import { cx } from "@/utils/cx";
 
 function parseToCalendarDate(val: any): CalendarDate | null {
   if (!val) return null;
@@ -98,15 +93,15 @@ export function DatePicker({
         variant="outline"
         id={id}
         disabled={disabled}
-        className={cn(
-          "w-full justify-between font-normal text-xs h-9.5 px-3 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md shadow-sm hover:border-accent-500/40 transition-all",
-          !calendarDate && "text-slate-400 dark:text-slate-500",
+        className={cx(
+          "w-full justify-between h-10 px-3 rounded-xl border border-border-button-default bg-background-primary-default text-body-regular shadow-none hover:border-border-button-hover hover:bg-background-primary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring focus-visible:border-accent-500 transition-[border-color,background-color,box-shadow] duration-150",
+          !calendarDate && "text-text-placeholder",
           buttonClassName
         )}
       >
-        <span className="flex items-center gap-2 font-medium truncate">
-          <CalendarIcon className="w-3.5 h-3.5 text-accent-500 shrink-0" />
-          <span className={calendarDate ? "text-slate-800 dark:text-slate-100 font-bold" : ""}>
+        <span className="flex items-center gap-2 truncate">
+          <RiCalendarLine className="size-4 text-foreground-icon-tertiary shrink-0" aria-hidden />
+          <span className={calendarDate ? "text-text-primary text-body-regular" : "text-text-placeholder text-body-regular"}>
             {formattedDate}
           </span>
         </span>
@@ -127,12 +122,12 @@ export function DatePicker({
 
   if (label) {
     return (
-      <Field className={cn("w-full", className)}>
+      <Field className={cx("w-full", className)}>
         <FieldLabel htmlFor={id}>{label}</FieldLabel>
         {content}
       </Field>
     );
   }
 
-  return <div className={cn("w-full", className)}>{content}</div>;
+  return <div className={cx("w-full", className)}>{content}</div>;
 }

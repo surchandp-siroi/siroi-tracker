@@ -317,6 +317,7 @@ export function ProjectionNotificationCenter({
           projectionAmt: Number(breakdown[prod]) || 0,
           amount: Number(breakdown[prod]) || 0,
           reason: `Admin Approved (${req.ticket_id})`,
+          isRelogged: true,
         }));
 
         const entryPayload = {
