@@ -2132,6 +2132,11 @@ export default function DataEntryTerminal() {
             return;
         }
 
+        if (nowTimestamp >= REPAYMENT_BANK_UNLOCK_END_MS && items.some((it) => Boolean((it as any)._isRepaymentBankBackfillEditing))) {
+            setError('The 72-hour Repayment Bank backfill window closed on 17 Dec 2026 at 12:00 PM IST. Legacy entries are now locked.');
+            return;
+        }
+
         const hasRepaymentBankBackfillEdits = items.some((it) => Boolean((it as any)._isRepaymentBankBackfillEditing));
         const isPureRepaymentBankBackfillSave =
             isRepaymentBankOnlyBackfill ||
@@ -3829,16 +3834,20 @@ export default function DataEntryTerminal() {
                                         const isRowPast60Days = Boolean((item as any)._entryId) && rowDaysSinceCreation > 60 && !isExecutiveOverride;
 
                                         const isLegacyMissingRepaymentBankRow = Boolean((item as any)._loadedMissingRepaymentBank);
+                                        const isLockedPostBackfillWindow =
+                                            nowTimestamp >= REPAYMENT_BANK_UNLOCK_END_MS &&
+                                            isLegacyMissingRepaymentBankRow;
                                         const isRepaymentBankBackfillRow =
                                             isRepaymentBankUnlockWindowActive &&
                                             (isLegacyMissingRepaymentBankRow || Boolean((item as any)._isRepaymentBankBackfillEditing));
 
                                         const isFullyCompletedDisbursement = isLoan
                                             ? (item.fileStatus === 'Disbursed' &&
-                                                  hasDisbursedAmount &&
-                                                  hasDisbursedDate &&
-                                                  hasEmiDate &&
-                                                  (hasRepaymentBank || (isLegacyMissingRepaymentBankRow && !isRepaymentBankUnlockWindowActive)))
+                                                  (isLockedPostBackfillWindow ||
+                                                      (hasDisbursedAmount &&
+                                                          hasDisbursedDate &&
+                                                          hasEmiDate &&
+                                                          hasRepaymentBank)))
                                             : isInsurance
                                                 ? ((item.fileStatus === 'Issued' || item.fileStatus === 'POLICY ISSUED') && hasDisbursedDate)
                                                 : isForex
@@ -3846,17 +3855,15 @@ export default function DataEntryTerminal() {
                                                     : (item.fileStatus === 'Disbursed' && hasDisbursedAmount && hasDisbursedDate);
 
                                         const isUnlockedForMissingConsultant = isConsultantUnlockWindowActive && isItemMissingConsultantSinceAug2026(item);
-                                        const isRowFrozen = isFullyCompletedDisbursement && !item._isSessionEditing && !isUnlockedForMissingConsultant;
+                                        const isRowFrozen =
+                                            isLockedPostBackfillWindow ||
+                                            (isFullyCompletedDisbursement && !item._isSessionEditing && !isUnlockedForMissingConsultant);
                                         const isRepaymentBankOnlyRow =
                                             isRepaymentBankOnlyBackfill ||
                                             isRowPast60Days ||
-                                            (isLegacyMissingRepaymentBankRow &&
-                                                isRepaymentBankUnlockWindowActive &&
-                                                hasDisbursedAmount &&
-                                                hasDisbursedDate &&
-                                                hasEmiDate);
-                                        const isFieldDisabled = isRepaymentBankOnlyRow || (!canModify && !item.isManual) || isRowFrozen;
-                                        const isRepaymentBankFieldDisabled = isForex
+                                            (isLegacyMissingRepaymentBankRow && isRepaymentBankUnlockWindowActive);
+                                        const isFieldDisabled = isLockedPostBackfillWindow || isRepaymentBankOnlyRow || (!canModify && !item.isManual) || isRowFrozen;
+                                        const isRepaymentBankFieldDisabled = isForex || isLockedPostBackfillWindow
                                             ? true
                                             : isRepaymentBankOnlyRow
                                                 ? !isRepaymentBankBackfillRow
