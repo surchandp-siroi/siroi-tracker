@@ -23,6 +23,10 @@ import { BusinessMixRadialCard, type RadialMixItem } from '@/components/applicat
 import { StageBarsCard, type StageBar } from '@/components/application/charts/stage-bars-card';
 import { LoanFunnelChart } from '@/components/application/dashboard/loan-funnel-chart';
 import {
+  DataQualityIndexCard,
+  type MissingRepaymentBankRecord,
+} from '@/components/application/dashboard/data-quality-index-card';
+import {
   RiFlashlightFill,
   RiBarChart2Fill,
   RiTrophyFill,
@@ -942,20 +946,27 @@ export default function DashboardOverview() {
   const dataQuality = useMemo(() => {
     let totalItems = 0;
     let completeItems = 0;
-    let missingFields = { dob: 0, email: 0, phone: 0, address: 0 };
+    let totalDisbursedLoans = 0;
+    const missingFields = { dob: 0, email: 0, phone: 0, address: 0 };
+    const missingRepaymentBankRecords: MissingRepaymentBankRecord[] = [];
+    const branchNameById = new Map(branches.map((b) => [b.id, b.name]));
 
-    const filteredEntries = validEntries.filter(entry => {
+    const filteredEntries = validEntries.filter((entry) => {
       if (dqLocation !== 'all' && entry.branchId !== dqLocation) return false;
+      if (!entry.entryDate) return false;
 
-      const entryDate = new Date(entry.entryDate);
-      const entryMonthStr = `${entryDate.getFullYear()}-${String(entryDate.getMonth() + 1).padStart(2, '0')}`;
-      if (entryMonthStr !== dqMonthStr) return false;
-
-      return true;
+      const entryMonthStr = /^\d{4}-\d{2}/.test(entry.entryDate)
+        ? entry.entryDate.substring(0, 7)
+        : (() => {
+            const parsed = new Date(entry.entryDate);
+            return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+          })();
+      return entryMonthStr === dqMonthStr;
     });
 
-    filteredEntries.forEach(entry => {
-      entry.items.forEach(item => {
+    filteredEntries.forEach((entry) => {
+      const branchLabel = branchNameById.get(entry.branchId) || 'Branch';
+      entry.items.forEach((item, idx) => {
         totalItems++;
         let isComplete = true;
 
@@ -965,12 +976,45 @@ export default function DashboardOverview() {
         if (!item.customerAddress) { isComplete = false; missingFields.address++; }
 
         if (isComplete) completeItems++;
+
+        const cat = normalizeEntryCategory(item.category, item.product);
+        const isDisbursed = String(item.fileStatus || '').trim().toLowerCase() === 'disbursed';
+        if (cat === 'Loan' && isDisbursed) {
+          totalDisbursedLoans++;
+          const rb = String(item.repaymentBank || '').trim();
+          const isMissingBank =
+            !rb || rb === '-' || rb.toLowerCase() === 'n/a' || rb.toLowerCase() === 'na';
+          if (isMissingBank) {
+            missingRepaymentBankRecords.push({
+              id: `${entry.id || entry.entryDate}-${idx}`,
+              customerName: String(item.customerName || '').trim(),
+              branchName: branchLabel,
+              product: String(item.product || 'Loan').trim(),
+              entryDate: entry.entryDate,
+              disbursedDate: String(item.disbursedDate || entry.entryDate || '').trim(),
+              staffName: String(item.staffName || '').trim(),
+              disbursedAmount: Number(item.disbursedAmount) || Number(item.amount) || 0,
+            });
+          }
+        }
       });
     });
 
+    missingRepaymentBankRecords.sort((a, b) =>
+      (b.disbursedDate || b.entryDate).localeCompare(a.disbursedDate || a.entryDate),
+    );
+
     const score = totalItems > 0 ? Math.round((completeItems / totalItems) * 100) : 0;
-    return { score, totalItems, completeItems, missingFields };
-  }, [validEntries, dqLocation, dqMonthStr]);
+    return {
+      score,
+      totalItems,
+      completeItems,
+      missingFields,
+      totalDisbursedLoans,
+      missingRepaymentBankCount: missingRepaymentBankRecords.length,
+      missingRepaymentBankRecords,
+    };
+  }, [validEntries, branches, dqLocation, dqMonthStr]);
 
   const renderCustomLegend = (props: any) => {
     return (
@@ -1858,124 +1902,19 @@ export default function DashboardOverview() {
 
       <hr className="my-10 border-slate-900/10 dark:border-white/10" />
 
-      {/* Data Quality Dashboard */}
-      <Card className="p-6 md:p-8 border-slate-900/10 dark:border-white/10 bg-gradient-to-br from-indigo-50 via-white to-blue-50 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/20 shadow-lg relative overflow-hidden group mb-8 rounded-2xl">
-        <div className="absolute -top-12 -right-12 p-4 opacity-5 group-hover:opacity-10 transition-opacity duration-700">
-          <Info className="w-64 h-64 text-indigo-500" />
-        </div>
-
-        {/* Filters */}
-        <div className="relative z-20 flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 pb-6 border-b border-slate-200 dark:border-slate-800 gap-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-indigo-100 dark:bg-indigo-900/40 rounded-xl text-indigo-600 dark:text-indigo-400">
-              <Info className="w-6 h-6" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-xl md:text-2xl font-black text-slate-900 dark:text-white uppercase tracking-wider">Data Quality Index</h2>
-                <div className="group/tooltip relative flex items-center justify-center">
-                  <div className="w-5 h-5 rounded-full bg-slate-200 dark:bg-slate-800 text-slate-500 flex items-center justify-center text-xs cursor-help hover:bg-indigo-500 hover:text-white transition-colors">?</div>
-                  <div className="absolute bottom-full mb-2 left-1/2 -translate-x-1/2 w-72 p-3 bg-slate-800 text-white text-xs rounded-lg opacity-0 group-hover/tooltip:opacity-100 transition-opacity pointer-events-none z-50 shadow-xl leading-relaxed">
-                    Measures the completeness of customer records. A high score means entries have Customer DOB, Email, Phone, and Address fully populated. This is critical for future CRM deployments, targeted marketing, and accurate MIS reporting.
-                  </div>
-                </div>
-              </div>
-              <p className="text-sm text-slate-500 dark:text-slate-400 font-medium">Ensure complete KYC profiles for better relationship management.</p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-            <MonthPicker
-              value={dqMonthStr}
-              onChange={setDqMonthStr}
-            />
-            {isManager ? (
-              <div className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-white/10 text-slate-700 dark:text-slate-300 text-xs font-bold uppercase tracking-wider shadow-sm">
-                <MapPin className="w-3.5 h-3.5 text-indigo-500" />
-                <span>{managerBranchName}</span>
-              </div>
-            ) : (
-              <BranchSelect
-                value={dqLocation}
-                onChange={setDqLocation}
-                branches={branches}
-                includeAllOption={true}
-                allOptionText="All Locations"
-                className="min-w-[180px]"
-              />
-            )}
-          </div>
-        </div>
-
-        {dataQuality.totalItems === 0 ? (
-          <div className="relative z-10 flex flex-col items-center justify-center p-12 bg-white/50 dark:bg-slate-950/20 rounded-2xl border border-slate-200 dark:border-slate-800 border-dashed">
-            <div className="w-16 h-16 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center mb-4">
-              <Info className="w-8 h-8 text-slate-400" />
-            </div>
-            <h3 className="text-lg font-bold text-slate-700 dark:text-slate-300">No Entries Found</h3>
-            <p className="text-sm text-slate-500 text-center max-w-sm mt-2">There is no customer data recorded for this specific location and month. Change the filters above to see data quality metrics.</p>
-          </div>
-        ) : (
-          <div className="relative z-10 flex flex-col md:flex-row gap-8 lg:gap-16 items-center">
-            {/* Score Display */}
-            <div className="flex flex-col items-center justify-center min-w-[240px] p-6 bg-white dark:bg-slate-950/50 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-800">
-              <div className="relative w-40 h-40 flex items-center justify-center">
-                <svg className="w-full h-full -rotate-90 transform drop-shadow-md" viewBox="0 0 100 100">
-                  <circle cx="50" cy="50" r="45" fill="none" stroke="currentColor" strokeWidth="8" className="text-slate-100 dark:text-slate-800" />
-                  <circle cx="50" cy="50" r="45" fill="none" stroke="currentColor" strokeWidth="8" strokeDasharray={`${dataQuality.score * 2.827} 282.7`} strokeLinecap="round" className={`${dataQuality.score >= 90 ? 'text-emerald-500' : dataQuality.score >= 70 ? 'text-amber-500' : 'text-rose-500'} transition-all duration-1500 ease-out`} />
-                </svg>
-                <div className="absolute flex flex-col items-center justify-center">
-                  <span className="text-4xl font-mono font-black text-slate-900 dark:text-white drop-shadow-sm">{dataQuality.score}%</span>
-                  <span className="text-[10px] font-bold uppercase text-slate-400 tracking-widest mt-1">Health Score</span>
-                </div>
-              </div>
-              <div className="mt-5 text-center">
-                <span className="inline-block px-3 py-1 bg-slate-100 dark:bg-slate-800 rounded-full text-[10px] uppercase font-bold text-slate-600 dark:text-slate-300 tracking-wider">
-                  {dataQuality.completeItems} / {dataQuality.totalItems} Complete Entries
-                </span>
-              </div>
-            </div>
-
-            {/* Metrics Breakdown */}
-            <div className="flex-1 w-full">
-              <h3 className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest mb-4">Missing Fields Breakdown</h3>
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white dark:bg-slate-950/50 border-b-2 border-rose-200 dark:border-rose-900/30 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                  <div className="flex items-center gap-2 mb-2 text-rose-500 dark:text-rose-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                    <span className="text-[10px] uppercase font-bold tracking-widest">Date of Birth</span>
-                  </div>
-                  <span className="text-2xl font-mono font-black text-slate-800 dark:text-slate-200">{dataQuality.missingFields.dob}</span>
-                </div>
-
-                <div className="bg-white dark:bg-slate-950/50 border-b-2 border-amber-200 dark:border-amber-900/30 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                  <div className="flex items-center gap-2 mb-2 text-amber-500 dark:text-amber-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                    <span className="text-[10px] uppercase font-bold tracking-widest">Email ID</span>
-                  </div>
-                  <span className="text-2xl font-mono font-black text-slate-800 dark:text-slate-200">{dataQuality.missingFields.email}</span>
-                </div>
-
-                <div className="bg-white dark:bg-slate-950/50 border-b-2 border-sky-200 dark:border-sky-900/30 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                  <div className="flex items-center gap-2 mb-2 text-sky-500 dark:text-sky-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
-                    <span className="text-[10px] uppercase font-bold tracking-widest">Phone Number</span>
-                  </div>
-                  <span className="text-2xl font-mono font-black text-slate-800 dark:text-slate-200">{dataQuality.missingFields.phone}</span>
-                </div>
-
-                <div className="bg-white dark:bg-slate-950/50 border-b-2 border-accent-200 dark:border-accent-900/30 rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow">
-                  <div className="flex items-center gap-2 mb-2 text-accent-500 dark:text-accent-400">
-                    <span className="w-1.5 h-1.5 rounded-full bg-accent-500"></span>
-                    <span className="text-[10px] uppercase font-bold tracking-widest">Customer Address</span>
-                  </div>
-                  <span className="text-2xl font-mono font-black text-slate-800 dark:text-slate-200">{dataQuality.missingFields.address}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-      </Card>
+      {/* Data Quality Index — BoardUI */}
+      <DataQualityIndexCard
+        metrics={dataQuality}
+        monthStr={dqMonthStr}
+        onMonthChange={setDqMonthStr}
+        location={dqLocation}
+        onLocationChange={setDqLocation}
+        branches={branches}
+        isManager={isManager}
+        managerBranchName={managerBranchName}
+        isAdminView={isRealAdmin && !isManager}
+        onOpenEntry={() => navigate('/entry')}
+      />
       {productTargetModal && productTargetModal.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-6 max-w-xl w-full text-slate-900 dark:text-white">
