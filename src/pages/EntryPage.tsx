@@ -12,6 +12,12 @@ import { IconButton as BuiIconButton } from '@/components/base/buttons/icon-butt
 import { DatePicker as BuiDatePicker } from '@/components/base/date-picker/date-picker';
 import { DateRangePicker as BuiDateRangePicker } from '@/components/base/date-picker/date-range-picker';
 import { Pagination as BuiPagination } from '@/components/base/pagination/pagination';
+import {
+    Modal as BuiModal,
+    ModalBody as BuiModalBody,
+    ModalFooter as BuiModalFooter,
+    ModalHeader as BuiModalHeader,
+} from '@/components/base/modal/modal';
 import { SearchField as BuiSearchField } from '@/components/base/search-field/search-field';
 import { SegmentedControl, SegmentedControlItem } from '@/components/base/segmented-control/segmented-control';
 import { Select as BuiSelect, SelectItem as BuiSelectItem } from '@/components/base/select/select';
@@ -22,6 +28,7 @@ import {
     RiAddLine,
     RiArrowLeftLine,
     RiArrowRightLine,
+    RiBankLine,
     RiBox3Line,
     RiBuilding2Line,
     RiCloseLine,
@@ -568,7 +575,15 @@ export default function DataEntryTerminal() {
 
     const [showContextModal, setShowContextModal] = useState(false);
     const [showSuccessModal, setShowSuccessModal] = useState(false);
+    const [showRepaymentBankWindowModal, setShowRepaymentBankWindowModal] = useState(false);
+    const hasShownRepaymentBankModalRef = useRef(false);
+    const [nowTick, setNowTick] = useState<number>(() => Date.now());
     const [selectedDeleteIndices, setSelectedDeleteIndices] = useState<Set<number>>(new Set());
+
+    useEffect(() => {
+        const timer = window.setInterval(() => setNowTick(Date.now()), 60_000);
+        return () => window.clearInterval(timer);
+    }, []);
 
     // Admin Context
     const [adminSelectedBranch, setAdminSelectedBranch] = useState<string>('');
@@ -706,8 +721,14 @@ export default function DataEntryTerminal() {
     // Extended 120-hour Consultant Details Backfill Window (Timer starts Nov 5th, 2026 06:00 AM IST -> Auto-locks Nov 10th, 2026 06:00 AM IST)
     const CONSULTANT_UNLOCK_START_MS = new Date('2026-11-05T06:00:00+05:30').getTime();
     const CONSULTANT_UNLOCK_END_MS = CONSULTANT_UNLOCK_START_MS + 120 * 60 * 60 * 1000;
-    const nowTimestamp = currentJsDate.getTime();
+    // 72-hour Repayment Bank Backfill Window (Starts Dec 14th, 2026 12:00 PM IST -> Auto-locks Dec 17th, 2026 12:00 PM IST)
+    const REPAYMENT_BANK_UNLOCK_START_MS = new Date('2026-12-14T12:00:00+05:30').getTime();
+    const REPAYMENT_BANK_UNLOCK_END_MS = REPAYMENT_BANK_UNLOCK_START_MS + 72 * 60 * 60 * 1000;
+    const nowTimestamp = nowTick;
     const isConsultantUnlockWindowActive = nowTimestamp < CONSULTANT_UNLOCK_END_MS;
+    const isRepaymentBankUnlockWindowActive =
+        nowTimestamp >= REPAYMENT_BANK_UNLOCK_START_MS && nowTimestamp < REPAYMENT_BANK_UNLOCK_END_MS;
+
     const consultantUnlockCountdown = (() => {
         if (!isConsultantUnlockWindowActive) return '';
         const remainingMs = nowTimestamp < CONSULTANT_UNLOCK_START_MS
@@ -720,20 +741,62 @@ export default function DataEntryTerminal() {
             : `${hrs}h ${mins}m left`;
     })();
 
+    const repaymentBankUnlockCountdown = (() => {
+        if (!isRepaymentBankUnlockWindowActive) return '';
+        const remainingMs = Math.max(0, REPAYMENT_BANK_UNLOCK_END_MS - nowTimestamp);
+        const hrs = Math.floor(remainingMs / (1000 * 60 * 60));
+        const mins = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
+        return `${hrs}h ${mins}m left`;
+    })();
+
+    // Show the 72-hour Repayment Bank Backfill popup whenever a branch user opens Data Entry during the active window
+    useEffect(() => {
+        if (
+            isInitialized &&
+            user &&
+            !isBackdoor &&
+            user.role !== 'admin' &&
+            isRepaymentBankUnlockWindowActive &&
+            !hasShownRepaymentBankModalRef.current
+        ) {
+            hasShownRepaymentBankModalRef.current = true;
+            setShowRepaymentBankWindowModal(true);
+        }
+    }, [isInitialized, user, isBackdoor, isRepaymentBankUnlockWindowActive]);
+
     const isItemMissingConsultantSinceAug2026 = (item: any) =>
         (item.category === 'Loan' || (!item.category && item.product)) &&
         Boolean(((item._entryDate || (dateSelectionType === 'range' ? item.date || startDateStr : dateStr)) >= '2026-08-01') || (item.date && item.date >= '2026-08-01') || (item.disbursedDate && item.disbursedDate >= '2026-08-01')) &&
         !(item.consultantName && item.consultantName.trim() !== '' && item.consultantName !== '-' && item.consultantEmail && item.consultantEmail.trim() !== '' && item.consultantEmail !== '-');
 
-    const hasPendingEmi = items.some(item => (item.category === 'Loan' || (!item.category && item.product)) && item.fileStatus === 'Disbursed' && (!item.emiDate || !item.emiDate.trim() || item.emiDate === '-'));
-    const hasPendingRepaymentBank = items.some(item => (item.category === 'Loan' || (!item.category && item.product)) && item.fileStatus === 'Disbursed' && (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank === '-'));
-    const hasPendingConsultant = isConsultantUnlockWindowActive && items.some(item => isItemMissingConsultantSinceAug2026(item) || Boolean((item as any)._isSessionEditing));
-    const hasPendingBackfill = hasPendingEmi || hasPendingRepaymentBank || hasPendingConsultant;
+    const isItemMissingRepaymentBank = (item: any) =>
+        (item.category === 'Loan' || (!item.category && item.product)) &&
+        item.fileStatus === 'Disbursed' &&
+        (!item.repaymentBank || !String(item.repaymentBank).trim() || String(item.repaymentBank).trim() === '-');
+
+    const hasPendingRepaymentBank =
+        isRepaymentBankUnlockWindowActive &&
+        items.some(
+            (item) =>
+                isItemMissingRepaymentBank(item) ||
+                Boolean((item as any)._isRepaymentBankBackfillEditing)
+        );
+    const hasPendingConsultant =
+        isConsultantUnlockWindowActive &&
+        items.some((item) => isItemMissingConsultantSinceAug2026(item) || Boolean((item as any)._isSessionEditing));
+    const hasPendingBackfill = hasPendingRepaymentBank || hasPendingConsultant;
     const isBypassedForPendingBackfill = hasExistingEntry && hasPendingBackfill;
 
-    const isGridBlocked = !isBypassedForPendingBackfill && ((entryMode === 'daily' && !isProjectionLodged && user?.role !== 'admin' && !isBackdoor) || (isSunday && !isBackdoor));
-    const allowEdit = !hasExistingEntry || daysSinceCreation <= 60 || hasPendingBackfill;
+    const isNormallyGridBlocked =
+        (entryMode === 'daily' && !isProjectionLodged && user?.role !== 'admin' && !isBackdoor) ||
+        (isSunday && !isBackdoor);
+    const normallyAllowEdit = !hasExistingEntry || daysSinceCreation <= 60;
+    const normallyCanModify = (normallyAllowEdit || isExecutiveOverride) && !isNormallyGridBlocked;
+
+    const isGridBlocked = !isBypassedForPendingBackfill && isNormallyGridBlocked;
+    const allowEdit = normallyAllowEdit || hasPendingBackfill;
     const canModify = (allowEdit || isExecutiveOverride) && !isGridBlocked;
+    const isRepaymentBankOnlyBackfill = !normallyCanModify && isBypassedForPendingBackfill && hasPendingRepaymentBank;
 
     // Derive active branch name and scoped staff list for the Staff Name dropdown
     const activeBranchName = branches.find(b => b.id === activeBranchId)?.name ?? '';
@@ -1296,12 +1359,19 @@ export default function DataEntryTerminal() {
                         const projectionData = snap.find((e: any) => e.recordType === 'projection');
 
                         if (achievementData) {
-                            const rawNormItems = (achievementData.items || []).map((it: any) => normalizeItem({
-                                ...it,
-                                _entryId: achievementData.id,
-                                _entryDate: achievementData.entryDate,
-                                _entryMode: achievementData.mode || 'daily',
-                            }));
+                            const rawNormItems = (achievementData.items || []).map((it: any) => {
+                                const norm = normalizeItem({
+                                    ...it,
+                                    _entryId: achievementData.id,
+                                    _entryDate: achievementData.entryDate,
+                                    _entryMode: achievementData.mode || 'daily',
+                                });
+                                const isLegacyMissingBank =
+                                    (norm.category === 'Loan' || (!norm.category && norm.product)) &&
+                                    norm.fileStatus === 'Disbursed' &&
+                                    (!norm.repaymentBank || !norm.repaymentBank.trim() || norm.repaymentBank.trim() === '-');
+                                return isLegacyMissingBank ? ({ ...norm, _loadedMissingRepaymentBank: true } as any) : norm;
+                            });
                             const visibleNormItems = isSharju
                                 ? rawNormItems
                                 : rawNormItems.filter((it: any) => !isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup));
@@ -1354,13 +1424,20 @@ export default function DataEntryTerminal() {
                                 if (!isSharju && isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)) {
                                     return;
                                 }
-                                aggregatedItems.push(normalizeItem({
+                                const normAgg = normalizeItem({
                                     ...it,
                                     date: it.date || entry.entryDate,
                                     _entryId: entry.id,
                                     _entryDate: entry.entryDate,
                                     _entryMode: entry.mode || 'daily',
-                                }));
+                                });
+                                const isLegacyMissingBank =
+                                    (normAgg.category === 'Loan' || (!normAgg.category && normAgg.product)) &&
+                                    normAgg.fileStatus === 'Disbursed' &&
+                                    (!normAgg.repaymentBank || !normAgg.repaymentBank.trim() || normAgg.repaymentBank.trim() === '-');
+                                aggregatedItems.push(
+                                    isLegacyMissingBank ? ({ ...normAgg, _loadedMissingRepaymentBank: true } as any) : normAgg
+                                );
                             });
                         });
 
@@ -1670,7 +1747,7 @@ export default function DataEntryTerminal() {
     const handleDragOver = (e: React.DragEvent<HTMLLabelElement>) => {
         e.preventDefault();
         e.stopPropagation();
-        if (canModify && !isParsing) setIsDragging(true);
+        if (canModify && !isRepaymentBankOnlyBackfill && !isParsing) setIsDragging(true);
     };
 
     const handleDragLeave = (e: React.DragEvent<HTMLLabelElement>) => {
@@ -1684,7 +1761,7 @@ export default function DataEntryTerminal() {
         e.stopPropagation();
         setIsDragging(false);
 
-        if (!canModify || isParsing) return;
+        if (!canModify || isRepaymentBankOnlyBackfill || isParsing) return;
 
         const file = e.dataTransfer.files?.[0];
         if (!file) return;
@@ -1734,7 +1811,17 @@ export default function DataEntryTerminal() {
         setItems(prevItems => {
             const arr = [...prevItems];
             const nextVal = key === 'customerName' ? formatCustomerName(String(val || '')) : val;
-            arr[index] = { ...arr[index], [key]: nextVal, _isSessionEditing: true } as any;
+            const isRepaymentBankBackfillTarget =
+                key === 'repaymentBank' &&
+                (isItemMissingRepaymentBank(arr[index]) ||
+                    Boolean((arr[index] as any)._loadedMissingRepaymentBank) ||
+                    Boolean((arr[index] as any)._isRepaymentBankBackfillEditing));
+            arr[index] = {
+                ...arr[index],
+                [key]: nextVal,
+                _isSessionEditing: true,
+                ...(isRepaymentBankBackfillTarget ? { _isRepaymentBankBackfillEditing: true } : {}),
+            } as any;
 
             // Auto-populate basic customer info when selected from Customer Data Portal dropdown
             if (key === 'customerName') {
@@ -1886,7 +1973,7 @@ export default function DataEntryTerminal() {
         fetchCache.current = {};
 
         const stripMeta = (it: any) => {
-            const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it;
+            const { _entryId, _entryDate, _entryMode, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it;
             return rest;
         };
 
@@ -2043,59 +2130,89 @@ export default function DataEntryTerminal() {
             return;
         }
 
-        for (let i = 0; i < items.length; i++) {
-            const item = items[i];
-            if (!item.customerName || !item.customerName.trim()) {
-                setError(`Row ${i + 1} is missing Customer Name. Please fill it before logging.`);
-                scrollToRowAndField(i, 'customerName');
+        if (isRepaymentBankOnlyBackfill) {
+            const editedRows = items
+                .map((item, idx) => ({ item, idx }))
+                .filter(({ item }) => Boolean((item as any)._isRepaymentBankBackfillEditing));
+
+            if (editedRows.length === 0) {
+                const firstMissingIdx = items.findIndex((item) => isItemMissingRepaymentBank(item));
+                const msg =
+                    firstMissingIdx !== -1
+                        ? `Row ${firstMissingIdx + 1} (${items[firstMissingIdx].customerName || 'Customer'}) is missing Repayment Bank. Please select a Repayment Bank before saving.`
+                        : 'Please update at least one Repayment Bank before saving.';
+                setError(msg);
+                if (firstMissingIdx !== -1) scrollToRowAndField(firstMissingIdx, 'repaymentBank');
                 return;
             }
-            if (!item.category) {
-                setError(`Row ${i + 1} is missing Category. Please select one before logging.`);
-                scrollToRowAndField(i, 'category');
-                return;
-            }
-            if (!item.product) {
-                setError(`Row ${i + 1} is missing Product. Please select one before logging.`);
-                scrollToRowAndField(i, 'product');
-                return;
-            }
-            if (!item.staffName || !item.staffName.trim()) {
-                setError(`Row ${i + 1} is missing Staff Name. Please fill it before logging.`);
-                scrollToRowAndField(i, 'staffName');
-                return;
-            }
-            const isLoan = item.category === 'Loan' || (!item.category && item.product);
-            if (isLoan && (!item.channel || !item.channel.trim())) {
-                setError(`Row ${i + 1} is missing Bank Name / Channel. Please select one before logging.`);
-                scrollToRowAndField(i, 'channel');
-                return;
-            }
-            if ((item.amount || 0) < 0 || (item.disbursedAmount || 0) < 0) {
-                setError(`Row ${i + 1} requires valid amounts (>= 0).`);
-                scrollToRowAndField(i, 'amount');
-                return;
-            }
-            if (!item.fileStatus || !item.fileStatus.trim()) {
-                setError(`Row ${i + 1} is missing File Status. Please fill it before logging.`);
-                scrollToRowAndField(i, 'fileStatus');
-                return;
-            }
-            if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && isLoan) {
-                if (!item.emiDate || !item.emiDate.trim()) {
-                    setError(`Row ${i + 1} (${item.customerName || 'Customer'}) is Disbursed. EMI Date is mandatory for disbursed loans.`);
-                    scrollToRowAndField(i, 'emiDate');
-                    return;
-                }
+
+            for (const { item, idx } of editedRows) {
                 if (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank.trim() === '-') {
-                    const msg = `Row ${i + 1} (${item.customerName || 'Customer'}) cannot be saved as Disbursed. Repayment Bank is mandatory for disbursed loans.`;
+                    const msg = `Row ${idx + 1} (${item.customerName || 'Customer'}) cannot be saved as Disbursed. Repayment Bank is mandatory for disbursed loans.`;
                     setError(msg);
                     toast.error('Repayment Bank is mandatory', {
                         id: 'repayment-bank-required',
                         description: msg,
                     });
-                    scrollToRowAndField(i, 'repaymentBank');
+                    scrollToRowAndField(idx, 'repaymentBank');
                     return;
+                }
+            }
+        } else {
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (!item.customerName || !item.customerName.trim()) {
+                    setError(`Row ${i + 1} is missing Customer Name. Please fill it before logging.`);
+                    scrollToRowAndField(i, 'customerName');
+                    return;
+                }
+                if (!item.category) {
+                    setError(`Row ${i + 1} is missing Category. Please select one before logging.`);
+                    scrollToRowAndField(i, 'category');
+                    return;
+                }
+                if (!item.product) {
+                    setError(`Row ${i + 1} is missing Product. Please select one before logging.`);
+                    scrollToRowAndField(i, 'product');
+                    return;
+                }
+                if (!item.staffName || !item.staffName.trim()) {
+                    setError(`Row ${i + 1} is missing Staff Name. Please fill it before logging.`);
+                    scrollToRowAndField(i, 'staffName');
+                    return;
+                }
+                const isLoan = item.category === 'Loan' || (!item.category && item.product);
+                if (isLoan && (!item.channel || !item.channel.trim())) {
+                    setError(`Row ${i + 1} is missing Bank Name / Channel. Please select one before logging.`);
+                    scrollToRowAndField(i, 'channel');
+                    return;
+                }
+                if ((item.amount || 0) < 0 || (item.disbursedAmount || 0) < 0) {
+                    setError(`Row ${i + 1} requires valid amounts (>= 0).`);
+                    scrollToRowAndField(i, 'amount');
+                    return;
+                }
+                if (!item.fileStatus || !item.fileStatus.trim()) {
+                    setError(`Row ${i + 1} is missing File Status. Please fill it before logging.`);
+                    scrollToRowAndField(i, 'fileStatus');
+                    return;
+                }
+                if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && isLoan) {
+                    if (!item.emiDate || !item.emiDate.trim()) {
+                        setError(`Row ${i + 1} (${item.customerName || 'Customer'}) is Disbursed. EMI Date is mandatory for disbursed loans.`);
+                        scrollToRowAndField(i, 'emiDate');
+                        return;
+                    }
+                    if (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank.trim() === '-') {
+                        const msg = `Row ${i + 1} (${item.customerName || 'Customer'}) cannot be saved as Disbursed. Repayment Bank is mandatory for disbursed loans.`;
+                        setError(msg);
+                        toast.error('Repayment Bank is mandatory', {
+                            id: 'repayment-bank-required',
+                            description: msg,
+                        });
+                        scrollToRowAndField(i, 'repaymentBank');
+                        return;
+                    }
                 }
             }
         }
@@ -2114,7 +2231,7 @@ export default function DataEntryTerminal() {
                     mode: entryMode,
                     recordType: 'achievement',
                     items: items.map(it => {
-                        const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it as any;
+                        const { _entryId, _entryDate, _entryMode, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it as any;
                         return rest;
                     }),
                     totalAmount,
@@ -2213,7 +2330,7 @@ export default function DataEntryTerminal() {
                 });
 
                 const stripItemMeta = (it: any) => {
-                    const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it;
+                    const { _entryId, _entryDate, _entryMode, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it;
                     return rest;
                 };
 
@@ -2958,7 +3075,7 @@ export default function DataEntryTerminal() {
                             onDrop={handleDrop}
                             className={cx(
                                 'inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2.5 text-body-medium shadow-xs transition-[background-color,border-color,color] duration-150 ease-out outline-none focus-within:ring-2 focus-within:ring-border-focus-ring',
-                                !canModify || isParsing
+                                !canModify || isRepaymentBankOnlyBackfill || isParsing
                                     ? 'cursor-not-allowed border-border-button-default bg-background-primary-disabled text-text-disabled shadow-none'
                                     : isDragging
                                         ? 'border-border-focus-ring bg-background-secondary-default text-text-primary'
@@ -2977,7 +3094,7 @@ export default function DataEntryTerminal() {
                                 type="file"
                                 accept=".xlsx, .xls, .csv"
                                 className="hidden"
-                                disabled={!canModify || isParsing}
+                                disabled={!canModify || isRepaymentBankOnlyBackfill || isParsing}
                                 onChange={handleFileUpload}
                             />
                         </label>
@@ -3315,6 +3432,7 @@ export default function DataEntryTerminal() {
                                         variant="secondary"
                                         size="xs"
                                         leadingIcon={RiAddLine}
+                                        disabled={isRepaymentBankOnlyBackfill}
                                         onClick={() => {
                                             if (items.length === 0) {
                                                 setShowContextModal(true);
@@ -3345,7 +3463,7 @@ export default function DataEntryTerminal() {
 
                         {/* Bottom row: Delete Row & Log Out (exact same width as row above) */}
                         <div className="grid w-full grid-cols-2 gap-2">
-                            {hasExistingEntry && (allowDeletion || isExecutive) ? (
+                            {hasExistingEntry && !isRepaymentBankOnlyBackfill && (allowDeletion || isExecutive) ? (
                                 <BuiButton
                                     variant="danger"
                                     size="xs"
@@ -3455,6 +3573,18 @@ export default function DataEntryTerminal() {
                                 )}
                             </p>
                         </div>
+
+                        {hasExistingEntry && hasPendingRepaymentBank && (
+                            <Chip
+                                variant="caption"
+                                color="yellow"
+                                title="Legacy disbursed loan entries are open strictly for Repayment Bank updates for 72 hours starting Dec 14, 2026 12:00 PM IST."
+                                className="gap-1 py-1"
+                            >
+                                <RiBankLine className="size-3.5 shrink-0" aria-hidden />
+                                <span>Repayment Bank Backfill ({repaymentBankUnlockCountdown})</span>
+                            </Chip>
+                        )}
 
                         {hasExistingEntry && hasPendingConsultant && (
                             <Chip
@@ -3663,8 +3793,17 @@ export default function DataEntryTerminal() {
                                         const hasEmiDate = Boolean(item.emiDate && item.emiDate.trim() !== '' && item.emiDate !== '-');
                                         const hasRepaymentBank = Boolean(item.repaymentBank && item.repaymentBank.trim() !== '' && item.repaymentBank !== '-');
 
+                                        const isLegacyMissingRepaymentBankRow = Boolean((item as any)._loadedMissingRepaymentBank);
+                                        const isRepaymentBankBackfillRow =
+                                            isRepaymentBankUnlockWindowActive &&
+                                            (isLegacyMissingRepaymentBankRow || Boolean((item as any)._isRepaymentBankBackfillEditing));
+
                                         const isFullyCompletedDisbursement = isLoan
-                                            ? (item.fileStatus === 'Disbursed' && hasDisbursedAmount && hasDisbursedDate && hasEmiDate && hasRepaymentBank)
+                                            ? (item.fileStatus === 'Disbursed' &&
+                                                  hasDisbursedAmount &&
+                                                  hasDisbursedDate &&
+                                                  hasEmiDate &&
+                                                  (hasRepaymentBank || (isLegacyMissingRepaymentBankRow && !isRepaymentBankUnlockWindowActive)))
                                             : isInsurance
                                                 ? ((item.fileStatus === 'Issued' || item.fileStatus === 'POLICY ISSUED') && hasDisbursedDate)
                                                 : isForex
@@ -3673,7 +3812,19 @@ export default function DataEntryTerminal() {
 
                                         const isUnlockedForMissingConsultant = isConsultantUnlockWindowActive && isItemMissingConsultantSinceAug2026(item);
                                         const isRowFrozen = isFullyCompletedDisbursement && !item._isSessionEditing && !isUnlockedForMissingConsultant;
-                                        const isFieldDisabled = (!canModify && !item.isManual) || isRowFrozen;
+                                        const isRepaymentBankOnlyRow =
+                                            isRepaymentBankOnlyBackfill ||
+                                            (isLegacyMissingRepaymentBankRow &&
+                                                isRepaymentBankUnlockWindowActive &&
+                                                hasDisbursedAmount &&
+                                                hasDisbursedDate &&
+                                                hasEmiDate);
+                                        const isFieldDisabled = isRepaymentBankOnlyRow || (!canModify && !item.isManual) || isRowFrozen;
+                                        const isRepaymentBankFieldDisabled = isForex
+                                            ? true
+                                            : isRepaymentBankOnlyRow
+                                                ? !isRepaymentBankBackfillRow
+                                                : isFieldDisabled;
 
                                         return (
                                             <TableRow
@@ -4193,7 +4344,7 @@ export default function DataEntryTerminal() {
                                                                 aria-label="Repayment Bank"
                                                                 size="sm"
                                                                 placeholder={isForex ? 'N/A' : 'Select bank...'}
-                                                                isDisabled={isFieldDisabled || isForex}
+                                                                isDisabled={isRepaymentBankFieldDisabled}
                                                                 selectedKey={currentBank || null}
                                                                 onSelectionChange={(k) => handleUpdateItem(originalIndex, 'repaymentBank', String(k))}
                                                                 className="w-full"
@@ -4374,7 +4525,19 @@ export default function DataEntryTerminal() {
                                                                 </Chip>
                                                             )}
 
-                                                            {canModify && isForex && item.fileStatus !== 'Sold' && item.fileStatus !== 'Disbursed' && !isFullyCompletedDisbursement && (
+                                                            {isRepaymentBankBackfillRow && (
+                                                                <Chip
+                                                                    variant="caption"
+                                                                    color="yellow"
+                                                                    className="gap-1 py-1"
+                                                                    title="Only Repayment Bank is unlocked for 72 hours starting Dec 14, 2026 12:00 PM IST. Select the bank and click Save Record."
+                                                                >
+                                                                    <RiBankLine className="size-3 shrink-0" aria-hidden />
+                                                                    <span>Repayment Bank ({repaymentBankUnlockCountdown})</span>
+                                                                </Chip>
+                                                            )}
+
+                                                            {canModify && !isRepaymentBankOnlyRow && isForex && item.fileStatus !== 'Sold' && item.fileStatus !== 'Disbursed' && !isFullyCompletedDisbursement && (
                                                                 <BuiButton
                                                                     type="button"
                                                                     variant="secondary"
@@ -4392,7 +4555,7 @@ export default function DataEntryTerminal() {
                                                                 </BuiButton>
                                                             )}
 
-                                                            {canModify && !isForex && item.category !== 'Insurance' && item.fileStatus !== 'Disbursed' && !isFullyCompletedDisbursement && (
+                                                            {canModify && !isRepaymentBankOnlyRow && !isForex && item.category !== 'Insurance' && item.fileStatus !== 'Disbursed' && !isFullyCompletedDisbursement && (
                                                                 <BuiButton
                                                                     type="button"
                                                                     variant="secondary"
@@ -4414,7 +4577,7 @@ export default function DataEntryTerminal() {
                                                                 </BuiButton>
                                                             )}
 
-                                                            {canModify && item.category !== 'Insurance' && item.fileStatus !== 'Customer Reject' && item.fileStatus !== 'Disbursed' && item.fileStatus !== 'Sold' && !isFullyCompletedDisbursement && (
+                                                            {canModify && !isRepaymentBankOnlyRow && item.category !== 'Insurance' && item.fileStatus !== 'Customer Reject' && item.fileStatus !== 'Disbursed' && item.fileStatus !== 'Sold' && !isFullyCompletedDisbursement && (
                                                                 <BuiButton
                                                                     type="button"
                                                                     variant="ghost"
@@ -4429,7 +4592,7 @@ export default function DataEntryTerminal() {
                                                                 </BuiButton>
                                                             )}
 
-                                                            {canModify && (
+                                                            {canModify && !isRepaymentBankOnlyRow && (
                                                                 <BuiButton
                                                                     type="button"
                                                                     variant="ghost"
@@ -5328,6 +5491,64 @@ export default function DataEntryTerminal() {
                 isBackdoor={isBackdoor}
                 onSubmit={handleLodgeProjection}
             />
+
+            {/* BoardUI 72-Hour Repayment Bank Backfill Notice Popup (Branch Users) */}
+            <BuiModal
+                isOpen={showRepaymentBankWindowModal}
+                onOpenChange={setShowRepaymentBankWindowModal}
+                size="md"
+            >
+                {({ close }) => (
+                    <>
+                        <BuiModalHeader
+                            icon={RiBankLine}
+                            tone="primary"
+                            title="Repayment Bank Backfill Open (72 Hours)"
+                            description="Update missing Repayment Bank details for legacy disbursed loans before the window auto-locks."
+                        />
+                        <BuiModalBody className="flex flex-col gap-4 px-6">
+                            <p className="text-body-2-regular text-text-secondary">
+                                The <strong className="text-body-2-medium text-text-primary">Repayment Bank</strong> field is temporarily unlocked for legacy disbursed loan entries for{' '}
+                                <strong className="text-body-2-medium text-text-primary">72 hours</strong> starting from{' '}
+                                <strong className="text-body-2-medium text-text-primary">12:00 PM on 14 December 2026</strong>.
+                            </p>
+
+                            <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-4">
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-caption-1-medium text-text-tertiary">Window opens</span>
+                                    <span className="text-body-2-medium tabular-nums text-text-primary">
+                                        14 Dec 2026, 12:00 PM IST
+                                    </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-caption-1-medium text-text-tertiary">Auto-locks on</span>
+                                    <span className="text-body-2-medium tabular-nums text-text-primary">
+                                        17 Dec 2026, 12:00 PM IST
+                                    </span>
+                                </div>
+                                {repaymentBankUnlockCountdown && (
+                                    <div className="flex items-center justify-between gap-2 border-t border-separator-border pt-2.5">
+                                        <span className="text-caption-1-medium text-text-tertiary">Time remaining</span>
+                                        <Chip variant="caption" color="yellow" className="gap-1">
+                                            <RiTimeLine className="size-3 shrink-0" aria-hidden />
+                                            <span className="tabular-nums">{repaymentBankUnlockCountdown}</span>
+                                        </Chip>
+                                    </div>
+                                )}
+                            </div>
+
+                            <p className="text-caption-1-regular text-text-tertiary">
+                                Only the <strong className="text-caption-1-semibold text-text-secondary">Repayment Bank</strong> column is open for backfilling on legacy disbursed loans. Remember to click <strong className="text-caption-1-semibold text-text-secondary">Save Record</strong> after updating.
+                            </p>
+                        </BuiModalBody>
+                        <BuiModalFooter>
+                            <BuiButton variant="primary" size="small" onClick={close} className="w-full sm:w-auto">
+                                Got it, Proceed
+                            </BuiButton>
+                        </BuiModalFooter>
+                    </>
+                )}
+            </BuiModal>
 
             {/* Success Modal */}
             {showSuccessModal && (
