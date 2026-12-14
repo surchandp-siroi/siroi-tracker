@@ -16,7 +16,8 @@ import {
   DEFAULT_BRANCH_OPTIONS,
   normalizeCustomerBranchKey,
 } from '@/components/ShiftCustomerBranchDialog';
-import { RiAddLine, RiArrowLeftRightLine } from '@remixicon/react';
+import { RiAddLine, RiArrowLeftRightLine, RiBuilding2Line } from '@remixicon/react';
+import { Chip } from '@/components/base/badges/chip';
 import { Edit } from 'lucide-react';
 import { formatCustomerName } from '@/utils/formatCustomerName';
 
@@ -37,6 +38,11 @@ type CustomerData = {
   city: string;
   eligibility_skip_reason?: string | null;
   loan_eligibility?: any;
+  business_pan?: string | null;
+  gst_number?: string | null;
+  cin_number?: string | null;
+  udyam_number?: string | null;
+  business_details?: any;
   consultant_name?: string | null;
   consultant_email?: string | null;
   [key: string]: any;
@@ -759,6 +765,95 @@ export default function CustomersPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* Business Entity & Statutory Details (Business Loan / MSME) */}
+                  {(viewingCustomer.business_details ||
+                    viewingCustomer.business_pan ||
+                    viewingCustomer.gst_number ||
+                    viewingCustomer.cin_number ||
+                    viewingCustomer.udyam_number) && (() => {
+                    const bd = viewingCustomer.business_details || {};
+                    const bizPan = viewingCustomer.business_pan || bd.business_pan;
+                    const gst = viewingCustomer.gst_number || bd.gst_number;
+                    const cin = viewingCustomer.cin_number || bd.cin_number;
+                    const udyam = viewingCustomer.udyam_number || bd.udyam_number;
+                    const acctType = bd.business_account_type === 'cc_od' ? 'Cash Credit (CC) / OD' : 'Current Account';
+                    return (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-caption-1-semibold text-text-secondary inline-flex items-center gap-1.5">
+                            <RiBuilding2Line className="size-4 text-accent-500" aria-hidden />
+                            <span>Business Entity & Statutory Details</span>
+                          </span>
+                          {bd.vintage_label && (
+                            <Chip variant="caption" color="lime">
+                              {bd.vintage_label} vintage
+                            </Chip>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Entity Type</span>
+                            <span className="text-body-2-medium text-text-primary">{bd.entity_type || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Business PAN</span>
+                            <span className="font-mono text-body-2-medium text-text-primary" dir="ltr">{bizPan || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">GSTIN</span>
+                            <span className="font-mono text-body-2-medium text-text-primary" dir="ltr">
+                              {bd.not_gst_registered ? 'Not Registered' : (gst || 'N/A')}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">CIN / LLPIN</span>
+                            <span className="font-mono text-body-2-medium text-text-primary" dir="ltr">{cin || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Udyam / MSME</span>
+                            <span className="font-mono text-body-2-medium text-text-primary" dir="ltr">{udyam || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Trade License</span>
+                            <span className="font-mono text-body-2-medium text-text-primary" dir="ltr">{bd.trade_license_number || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Sector / Nature</span>
+                            <span className="text-body-2-medium text-text-primary">{bd.business_sector || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Industry</span>
+                            <span className="text-body-2-medium text-text-primary">{bd.industry_category || 'N/A'}</span>
+                          </div>
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Premises</span>
+                            <span className="text-body-2-medium text-text-primary">{bd.premises_ownership || 'N/A'}</span>
+                          </div>
+                          {bd.annual_turnover != null && (
+                            <div>
+                              <span className="block text-caption-2-medium text-text-tertiary">Annual Turnover</span>
+                              <span className="font-mono tabular-nums text-body-2-medium text-text-primary">
+                                ₹{Number(bd.annual_turnover).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          )}
+                          <div>
+                            <span className="block text-caption-2-medium text-text-tertiary">Account Type</span>
+                            <span className="text-body-2-medium text-text-primary">{acctType}</span>
+                          </div>
+                          {bd.business_account_type === 'cc_od' && (bd.cc_sanctioned_limit || bd.cc_drawing_power) && (
+                            <div>
+                              <span className="block text-caption-2-medium text-text-tertiary">CC Limit / DP</span>
+                              <span className="font-mono tabular-nums text-body-2-medium text-text-primary">
+                                ₹{Number(bd.cc_sanctioned_limit || 0).toLocaleString('en-IN')} / ₹{Number(bd.cc_drawing_power || 0).toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Workplace */}
                   <div className="space-y-2">

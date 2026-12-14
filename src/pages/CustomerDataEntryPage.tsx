@@ -24,6 +24,26 @@ import {
 } from '@/components/customer-entry/CustomerEntryPrimitives';
 import type { BoardSelectOption } from '@/components/customer-entry/CustomerEntryPrimitives';
 import {
+    BusinessDetailsSection,
+    EMPTY_BUSINESS_DETAILS,
+    computeBusinessVintage,
+    type BusinessAccountType,
+    type BusinessDetailsData,
+} from '@/components/customer-entry/BusinessDetailsSection';
+import {
+    BusinessStatementUploadTray,
+    type UploadedBusinessStatement,
+    type UploadedGstReturn,
+} from '@/components/customer-entry/BusinessStatementUploadTray';
+import { BusinessLoanEligibilitySection } from '@/components/customer-entry/BusinessLoanEligibilitySection';
+import {
+    DEFAULT_BUSINESS_ELIGIBILITY_STATE,
+    computeBusinessLoanEligibility,
+    defaultSectorMarginFor,
+    parseBsaExcelReport,
+    type BusinessLoanEligibilityState,
+} from '@/utils/businessLoanEligibility';
+import {
     RiAddLine,
     RiAlertLine,
     RiArrowLeftLine,
@@ -33,6 +53,7 @@ import {
     RiBankCardLine,
     RiBankLine,
     RiBriefcaseLine,
+    RiBuilding2Line,
     RiCalculatorLine,
     RiCheckLine,
     RiCheckboxCircleLine,
@@ -210,6 +231,10 @@ export default function CustomerDataEntryPage() {
     const currentUser = useAuthStore(state => state.user);
     const isAuthInitialized = useAuthStore(state => state.isInitialized);
     const isAdmin = currentUser?.role === 'admin';
+    const isLocalhostPreview =
+        import.meta.env.DEV &&
+        typeof window !== 'undefined' &&
+        (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
     // Resolve user's designated branch based on login profile / accounts
     const userBranchAccount = currentUser?.email ? BRANCH_ACCOUNTS[currentUser.email.toLowerCase().trim()] : null;
@@ -541,6 +566,97 @@ export default function CustomerDataEntryPage() {
             }
         }
     };
+
+    // Business Loan / MSME Statutory & Entity Details State
+    const [businessDetails, setBusinessDetails] = useState<BusinessDetailsData>(EMPTY_BUSINESS_DETAILS);
+    const [businessStatements, setBusinessStatements] = useState<UploadedBusinessStatement[]>([]);
+    const [businessGstReturns, setBusinessGstReturns] = useState<UploadedGstReturn[]>([]);
+    const [businessEligibility, setBusinessEligibility] = useState<BusinessLoanEligibilityState>(
+        DEFAULT_BUSINESS_ELIGIBILITY_STATE
+    );
+    const [isAnalyzingStatement, setIsAnalyzingStatement] = useState(false);
+    const [analysisBanner, setAnalysisBanner] = useState('');
+    const updateBusinessDetails = (patch: Partial<BusinessDetailsData>) => {
+        setBusinessDetails((prev) => ({ ...prev, ...patch }));
+        if (patch.businessAccountType) {
+            setBusinessEligibility((prev) => ({
+                ...prev,
+                program: prev.program === 'gst' ? 'gst' : patch.businessAccountType!,
+            }));
+        }
+        if (patch.businessSector !== undefined) {
+            setBusinessEligibility((prev) => ({
+                ...prev,
+                sectorMarginPct: defaultSectorMarginFor(patch.businessSector),
+            }));
+        }
+        if (patch.ccSanctionedLimit !== undefined) {
+            setBusinessEligibility((prev) => ({
+                ...prev,
+                ccSanctionedLimit: Number(patch.ccSanctionedLimit) || 0,
+            }));
+        }
+        if (patch.ccDrawingPower !== undefined) {
+            setBusinessEligibility((prev) => ({
+                ...prev,
+                ccDrawingPower: Number(patch.ccDrawingPower) || 0,
+            }));
+        }
+    };
+    const updateBusinessEligibility = (patch: Partial<BusinessLoanEligibilityState>) => {
+        setBusinessEligibility((prev) => ({ ...prev, ...patch }));
+    };
+
+    const handleAnalyzeBusinessStatement = async () => {
+        const excelStmt = businessStatements.find(
+            (s) => s.file && /\.(xlsx|xls)$/i.test(s.fileName)
+        );
+        const anyLocalStmt = excelStmt || businessStatements.find((s) => Boolean(s.file));
+        if (!anyLocalStmt || !anyLocalStmt.file) {
+            setError('Please upload a bank statement file (Excel BSA report or PDF) first.');
+            return;
+        }
+
+        if (!/\.(xlsx|xls)$/i.test(anyLocalStmt.fileName)) {
+            setError('');
+            setAnalysisBanner(
+                `Attached ${anyLocalStmt.fileName} (${businessDetails.businessAccountType === 'cc_od' ? 'CC / OD' : 'Current A/c'}). Raw PDF Gemini statement extraction will be connected next — you can also upload an Excel BSA report (.xlsx) for instant auto-fill, or adjust metrics below manually.`
+            );
+            return;
+        }
+
+        setIsAnalyzingStatement(true);
+        setError('');
+        setAnalysisBanner('');
+        try {
+            const parsed = await parseBsaExcelReport(anyLocalStmt.file);
+            setBusinessEligibility((prev) => ({
+                ...prev,
+                ...parsed.patch,
+            }));
+            setAnalysisBanner(parsed.summaryMessage);
+        } catch (err: any) {
+            setError(err.message || 'Failed to analyze bank statement.');
+        } finally {
+            setIsAnalyzingStatement(false);
+        }
+    };
+
+    const isBusinessLoanProduct = (prod: string) => {
+        const p = (prod || '').toLowerCase().trim();
+        return p.includes('business loan') || p.includes('msme');
+    };
+    const isBusinessLoan = isLoan && (isBusinessLoanProduct(product) || incomeCategory === 'business');
+
+    // Keep Entity PAN synced with Applicant PAN when "Same as applicant PAN" is checked
+    useEffect(() => {
+        if (businessDetails.sameAsApplicantPan) {
+            const clean = panNumber.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+            if (clean !== businessDetails.businessPan) {
+                setBusinessDetails((prev) => ({ ...prev, businessPan: clean }));
+            }
+        }
+    }, [panNumber, businessDetails.sameAsApplicantPan, businessDetails.businessPan]);
     const aadhaarInputRef = useRef<HTMLInputElement>(null);
     const aadhaarBackInputRef = useRef<HTMLInputElement>(null);
     const panInputRef = useRef<HTMLInputElement>(null);
@@ -688,7 +804,9 @@ export default function CustomerDataEntryPage() {
             return [
                 { id: 'loan_req', title: 'Loan & Requirements', shortTitle: 'Loan', icon: RiBankLine },
                 { id: 'family', title: 'Personal & Family', shortTitle: 'Personal', icon: RiGroupLine },
-                { id: 'employment', title: 'Work & Office', shortTitle: 'Work', icon: RiBriefcaseLine },
+                isBusinessLoan
+                    ? { id: 'employment', title: 'Business Details', shortTitle: 'Business', icon: RiBuilding2Line }
+                    : { id: 'employment', title: 'Work & Office', shortTitle: 'Work', icon: RiBriefcaseLine },
                 { id: 'residential', title: 'Addresses', shortTitle: 'Address', icon: RiHome4Line },
                 { id: 'banking_refs', title: 'Banking & References', shortTitle: 'Banking', icon: RiShieldCheckLine },
                 { id: 'eligibility', title: 'Eligibility', shortTitle: 'Eligibility', icon: RiCalculatorLine },
@@ -705,7 +823,7 @@ export default function CustomerDataEntryPage() {
             { id: 'std_address', title: 'Residential Address', shortTitle: 'Address', icon: RiHome4Line },
             { id: 'std_income', title: 'Income & Author', shortTitle: 'Income', icon: RiBriefcaseLine },
         ];
-    }, [isLoan, isForex]);
+    }, [isLoan, isForex, isBusinessLoan]);
 
     // Safety guard to prevent out-of-bounds section index when switching types
     useEffect(() => {
@@ -910,6 +1028,102 @@ export default function CustomerDataEntryPage() {
             setError(`Address Proof upload error: ${err.message || 'Failed to upload'}`);
         } finally {
             setIsUploadingAddressProof(false);
+        }
+    };
+
+    // Handle Business 1-Year Bank Statement Upload (PDF / Excel / CSV)
+    const handleBusinessStatementUpload = async (
+        file: File,
+        meta: { accountSlot: 'primary' | 'secondary'; periodLabel: string }
+    ) => {
+        const tempId = `stmt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const resolvedBank =
+            salaryBankName === 'Other Bank / NBFC'
+                ? customBankName.trim() || 'Other Bank / NBFC'
+                : salaryBankName.trim() || undefined;
+
+        const newItem: UploadedBusinessStatement = {
+            id: tempId,
+            fileName: file.name,
+            fileSize: file.size,
+            fileUrl: '',
+            periodLabel: meta.periodLabel,
+            accountSlot: meta.accountSlot,
+            accountType: businessDetails.businessAccountType,
+            bankName: resolvedBank,
+            file,
+            isUploading: true,
+        };
+        setBusinessStatements((prev) => [...prev, newItem]);
+
+        try {
+            const fileExt = file.name.split('.').pop() || 'pdf';
+            const cleanPan = (panNumber || 'UNKNOWN_PAN').toUpperCase();
+            const filePath = `business_statements/${cleanPan}_${meta.accountSlot}_${Date.now()}.${fileExt}`;
+
+            const { error: uploadError, data } = await supabase.storage
+                .from('customer_kyc')
+                .upload(filePath, file, { upsert: true });
+
+            if (uploadError) throw uploadError;
+
+            const { data: urlData } = supabase.storage
+                .from('customer_kyc')
+                .getPublicUrl(data.path);
+
+            setBusinessStatements((prev) =>
+                prev.map((s) =>
+                    s.id === tempId ? { ...s, fileUrl: urlData.publicUrl, isUploading: false } : s
+                )
+            );
+        } catch (err: any) {
+            console.error('Business bank statement upload error:', err);
+            setError(`Bank statement upload failed: ${err.message || 'Storage error'}`);
+            setBusinessStatements((prev) =>
+                prev.map((s) => (s.id === tempId ? { ...s, isUploading: false } : s))
+            );
+        }
+    };
+
+    const handleBusinessGstUpload = async (file: File) => {
+        const tempId = `gst_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const newItem: UploadedGstReturn = {
+            id: tempId,
+            fileName: file.name,
+            fileSize: file.size,
+            fileUrl: '',
+            periodLabel: 'Last 12 Months',
+            file,
+            isUploading: true,
+        };
+        setBusinessGstReturns((prev) => [...prev, newItem]);
+
+        try {
+            const fileExt = file.name.split('.').pop() || 'pdf';
+            const cleanPan = (panNumber || 'UNKNOWN_PAN').toUpperCase();
+            const filePath = `business_gst/${cleanPan}_gst_${Date.now()}.${fileExt}`;
+
+            const { error: uploadError, data } = await supabase.storage
+                .from('customer_kyc')
+                .upload(filePath, file, { upsert: true });
+
+            if (uploadError) throw uploadError;
+
+            const { data: urlData } = supabase.storage
+                .from('customer_kyc')
+                .getPublicUrl(data.path);
+
+            setBusinessGstReturns((prev) =>
+                prev.map((g) =>
+                    g.id === tempId ? { ...g, fileUrl: urlData.publicUrl, isUploading: false } : g
+                )
+            );
+        } catch (err: any) {
+            console.error('GST return upload error:', err);
+            setError(`GST return upload failed: ${err.message || 'Storage error'}`);
+            setBusinessGstReturns((prev) =>
+                prev.map((g) => (g.id === tempId ? { ...g, isUploading: false } : g))
+            );
         }
     };
 
@@ -1485,6 +1699,14 @@ export default function CustomerDataEntryPage() {
     const handlePanLookup = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!panNumber || panNumber.length < 10) {
+            if (isLocalhostPreview) {
+                setError('');
+                if (!panNumber.trim()) setPanNumber('ABCDE1234F');
+                setExistingRecord(null);
+                setStep(2);
+                setActiveSectionIndex(0);
+                return;
+            }
             setError('Please enter a valid 10-character PAN number.');
             return;
         }
@@ -1609,6 +1831,9 @@ export default function CustomerDataEntryPage() {
                 // Restore Step 6 Loan Eligibility snapshot if present
                 if (data.loan_eligibility) {
                     const le = data.loan_eligibility;
+                    if (le.income_category === 'business' || le.income_category === 'salaried') {
+                        setIncomeCategory(le.income_category);
+                    }
                     if (le.monthly_salary) setMonthlySalary(String(le.monthly_salary));
                     if (le.employer_category) setEmployerCategory(le.employer_category);
                     if (typeof le.owns_home === 'boolean') setCustomOwnsHome(le.owns_home);
@@ -1618,7 +1843,63 @@ export default function CustomerDataEntryPage() {
                     if (le.bank_multiplier) setBankMultiplier(le.bank_multiplier);
                     if (le.absolute_max_cap) setAbsoluteMaxCap(le.absolute_max_cap);
                     if (Array.isArray(le.existing_loans)) setExistingLoans(le.existing_loans);
+                    if (le.business_eligibility) {
+                        setBusinessEligibility({
+                            ...DEFAULT_BUSINESS_ELIGIBILITY_STATE,
+                            ...le.business_eligibility,
+                        });
+                    }
+                } else if (isBusinessLoanProduct(data.product || '')) {
+                    setIncomeCategory('business');
                 }
+
+                // Restore Business Loan statutory & entity details if present
+                const bd = data.business_details || {};
+                setBusinessDetails({
+                    entityType: bd.entity_type || '',
+                    businessPan: data.business_pan || bd.business_pan || '',
+                    sameAsApplicantPan: Boolean(bd.same_as_applicant_pan),
+                    gstNumber: data.gst_number || bd.gst_number || '',
+                    notGstRegistered: Boolean(bd.not_gst_registered),
+                    cinNumber: data.cin_number || bd.cin_number || '',
+                    udyamNumber: data.udyam_number || bd.udyam_number || '',
+                    tradeLicenseNumber: bd.trade_license_number || '',
+                    incorporationDate: bd.incorporation_date || '',
+                    businessSector: bd.business_sector || '',
+                    industryCategory: bd.industry_category || '',
+                    premisesOwnership: bd.premises_ownership || '',
+                    annualTurnover: bd.annual_turnover != null ? String(bd.annual_turnover) : '',
+                    partnersDirectorsCount: bd.partners_directors_count != null ? String(bd.partners_directors_count) : '',
+                    businessAccountType: bd.business_account_type === 'cc_od' ? 'cc_od' : 'current',
+                    ccSanctionedLimit: bd.cc_sanctioned_limit != null ? String(bd.cc_sanctioned_limit) : '',
+                    ccDrawingPower: bd.cc_drawing_power != null ? String(bd.cc_drawing_power) : '',
+                });
+                setBusinessStatements(
+                    Array.isArray(bd.bank_statements)
+                        ? bd.bank_statements.map((s: any, idx: number) => ({
+                            id: s.id || `restored_stmt_${idx}`,
+                            fileName: s.file_name || `Statement ${idx + 1}`,
+                            fileSize: s.file_size,
+                            fileUrl: s.file_url || '',
+                            periodLabel: s.period_label || 'Last 12 Months',
+                            accountSlot: s.account_slot === 'secondary' ? 'secondary' : 'primary',
+                            accountType: s.account_type === 'cc_od' ? 'cc_od' : 'current',
+                            bankName: s.bank_name,
+                            isPasswordProtected: Boolean(s.is_password_protected),
+                        }))
+                        : []
+                );
+                setBusinessGstReturns(
+                    Array.isArray(bd.gst_returns)
+                        ? bd.gst_returns.map((g: any, idx: number) => ({
+                            id: g.id || `restored_gst_${idx}`,
+                            fileName: g.file_name || `GST Return ${idx + 1}`,
+                            fileSize: g.file_size,
+                            fileUrl: g.file_url || '',
+                            periodLabel: g.period_label || 'Last 12 Months',
+                        }))
+                        : []
+                );
 
                 // Restore KYC Document details if present
                 if (data.aadhar_file_url) setAadharFileUrl(data.aadhar_file_url);
@@ -1654,6 +1935,7 @@ export default function CustomerDataEntryPage() {
     // Section validation before moving forward
     const validateCurrentSection = (index: number): boolean => {
         setError('');
+        if (isLocalhostPreview) return true;
         if (isLoan) {
             if (index === 0) {
                 if (!customerName.trim()) { setError('Please enter Customer Name.'); return false; }
@@ -1677,6 +1959,16 @@ export default function CustomerDataEntryPage() {
                     return false;
                 }
             }
+            if (index === 2 && isBusinessLoan) {
+                if (!companyName.trim()) {
+                    setError('Please enter Legal Firm / Business Name.');
+                    return false;
+                }
+                if (!businessDetails.entityType) {
+                    setError('Please select Constitution / Entity Type.');
+                    return false;
+                }
+            }
             if (index === 3) {
                 if (!address.trim()) { setError('Please enter Current Street Address.'); return false; }
                 if (!pincode.trim()) { setError('Please enter Pincode.'); return false; }
@@ -1686,7 +1978,7 @@ export default function CustomerDataEntryPage() {
             if (index === 4) {
                 if (!entryPersonName) { setError('Please select Your Name (Data Enterer).'); return false; }
             }
-            if (index === 5) {
+            if (index === 5 && !isBusinessLoan) {
                 if (!monthlySalary || Number(monthlySalary) <= 0) {
                     setError('Please enter a valid positive Net Monthly Salary (₹).');
                     return false;
@@ -1749,8 +2041,10 @@ export default function CustomerDataEntryPage() {
 
     const buildCustomerPayload = (selectedAuthor?: string, skipReason?: string) => {
         const author = selectedAuthor || entryPersonName;
-        const isSkippingEligibility = isLoan && (Boolean(skipReason && skipReason.trim()) || incomeCategory === 'business');
-        const finalSkipReason = (skipReason || (incomeCategory === 'business' ? 'Business Income profile - Eligibility calculation logic yet to be received from team.' : '')).trim();
+        const bizComputed = isBusinessLoan ? computeBusinessLoanEligibility(businessEligibility) : null;
+        const hasBusinessCalc = Boolean(bizComputed && bizComputed.heroEligibleLoan > 0);
+        const isSkippingEligibility = isLoan && (Boolean(skipReason && skipReason.trim()) || (incomeCategory === 'business' && !hasBusinessCalc));
+        const finalSkipReason = (skipReason || (incomeCategory === 'business' && !hasBusinessCalc ? 'Business Loan eligibility not yet calculated.' : '')).trim();
         return {
             pan_number: panNumber.toUpperCase(),
             customer_name: formatCustomerName(customerName, true),
@@ -1849,6 +2143,58 @@ export default function CustomerDataEntryPage() {
             ref2_address: isLoan ? (ref2Address.trim() || null) : null,
             ref2_relation: isLoan ? (ref2Relation.trim() || null) : null,
 
+            // Business Loan / MSME Statutory & Entity Details
+            business_pan: isBusinessLoan ? (businessDetails.businessPan.trim().toUpperCase() || null) : null,
+            gst_number: isBusinessLoan && !businessDetails.notGstRegistered ? (businessDetails.gstNumber.trim().toUpperCase() || null) : null,
+            cin_number: isBusinessLoan ? (businessDetails.cinNumber.trim().toUpperCase() || null) : null,
+            udyam_number: isBusinessLoan ? (businessDetails.udyamNumber.trim().toUpperCase() || null) : null,
+            business_details: isBusinessLoan ? {
+                entity_type: businessDetails.entityType || null,
+                business_pan: businessDetails.businessPan.trim().toUpperCase() || null,
+                same_as_applicant_pan: Boolean(businessDetails.sameAsApplicantPan),
+                gst_number: businessDetails.notGstRegistered ? null : (businessDetails.gstNumber.trim().toUpperCase() || null),
+                not_gst_registered: Boolean(businessDetails.notGstRegistered),
+                cin_number: businessDetails.cinNumber.trim().toUpperCase() || null,
+                udyam_number: businessDetails.udyamNumber.trim().toUpperCase() || null,
+                trade_license_number: businessDetails.tradeLicenseNumber.trim().toUpperCase() || null,
+                incorporation_date: businessDetails.incorporationDate || null,
+                vintage_label: computeBusinessVintage(businessDetails.incorporationDate) || null,
+                business_sector: businessDetails.businessSector || null,
+                industry_category: businessDetails.industryCategory.trim() || null,
+                premises_ownership: businessDetails.premisesOwnership || null,
+                annual_turnover: businessDetails.annualTurnover ? Number(businessDetails.annualTurnover) : null,
+                partners_directors_count: businessDetails.partnersDirectorsCount ? Number(businessDetails.partnersDirectorsCount) : null,
+                business_account_type: businessDetails.businessAccountType || 'current',
+                cc_sanctioned_limit: businessDetails.businessAccountType === 'cc_od' && businessDetails.ccSanctionedLimit
+                    ? Number(businessDetails.ccSanctionedLimit)
+                    : null,
+                cc_drawing_power: businessDetails.businessAccountType === 'cc_od' && businessDetails.ccDrawingPower
+                    ? Number(businessDetails.ccDrawingPower)
+                    : null,
+                bank_statements: businessStatements
+                    .filter((s) => Boolean(s.fileUrl || s.fileName))
+                    .map((s) => ({
+                        id: s.id,
+                        file_name: s.fileName,
+                        file_size: s.fileSize || null,
+                        file_url: s.fileUrl || null,
+                        period_label: s.periodLabel || 'Last 12 Months',
+                        account_slot: s.accountSlot,
+                        account_type: s.accountType,
+                        bank_name: s.bankName || null,
+                        is_password_protected: Boolean(s.isPasswordProtected),
+                    })),
+                gst_returns: businessGstReturns
+                    .filter((g) => Boolean(g.fileUrl || g.fileName))
+                    .map((g) => ({
+                        id: g.id,
+                        file_name: g.fileName,
+                        file_size: g.fileSize || null,
+                        file_url: g.fileUrl || null,
+                        period_label: g.periodLabel || 'Last 12 Months',
+                    })),
+            } : null,
+
             // Record eligibility skip reason explicitly
             eligibility_skip_reason: isSkippingEligibility ? finalSkipReason : null,
 
@@ -1861,6 +2207,24 @@ export default function CustomerDataEntryPage() {
                     skipped_by: author,
                     skipped_at_step: activeSectionIndex + 1,
                     income_category: incomeCategory,
+                    ...(isBusinessLoan ? { business_eligibility: businessEligibility } : {}),
+                } : isBusinessLoan && bizComputed ? {
+                    income_category: 'business',
+                    program: businessEligibility.program,
+                    business_eligibility: businessEligibility,
+                    results: {
+                        grossEligibleLoan: bizComputed.heroEligibleLoan,
+                        estimatedEmi: bizComputed.heroEstimatedEmi,
+                        estEmi: bizComputed.heroEstimatedEmi,
+                        netLoan: bizComputed.heroNetCashInHand,
+                        netCashTopUp: bizComputed.heroNetCashInHand,
+                        totalBtPayoff: bizComputed.totalBtPayoff,
+                        appliedFoir: businessEligibility.program === 'current'
+                            ? businessEligibility.selectedScenarioPct
+                            : businessEligibility.foirPct,
+                        cibilTier: bizComputed.cibilTier,
+                        btoRatioPct: bizComputed.heroBtoRatioPct,
+                    },
                 } : {
                     income_category: incomeCategory,
                     monthly_salary: Number(monthlySalary) || 0,
@@ -1955,6 +2319,11 @@ export default function CustomerDataEntryPage() {
         setRef2Phone('');
         setRef2Address('');
         setRef2Relation('');
+        setBusinessDetails(EMPTY_BUSINESS_DETAILS);
+        setBusinessStatements([]);
+        setBusinessGstReturns([]);
+        setBusinessEligibility(DEFAULT_BUSINESS_ELIGIBILITY_STATE);
+        setAnalysisBanner('');
         setMonthlySalary('');
         setEmployerCategory('A/B/G');
         setCustomOwnsHome(null);
@@ -2323,37 +2692,39 @@ export default function CustomerDataEntryPage() {
     };
 
     const handleDirectSaveCustomer = async () => {
-        // Validate Step 1 basics
-        if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
-        if (!customerType) { setError('Please select a Customer Type.'); setActiveSectionIndex(0); return; }
-        if (!product) { setError('Please select a Product.'); setActiveSectionIndex(0); return; }
-        if (!amount || Number(amount) <= 0) { setError('Please enter a valid positive Amount.'); setActiveSectionIndex(0); return; }
-        if (!phoneNumber.trim()) { setError('Please enter Phone Number.'); setActiveSectionIndex(0); return; }
+        if (!isLocalhostPreview) {
+            // Validate Step 1 basics
+            if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
+            if (!customerType) { setError('Please select a Customer Type.'); setActiveSectionIndex(0); return; }
+            if (!product) { setError('Please select a Product.'); setActiveSectionIndex(0); return; }
+            if (!amount || Number(amount) <= 0) { setError('Please enter a valid positive Amount.'); setActiveSectionIndex(0); return; }
+            if (!phoneNumber.trim()) { setError('Please enter Phone Number.'); setActiveSectionIndex(0); return; }
 
-        if (isLoan) {
-            const cleanAadhaar = aadharNumber.replace(/\s+/g, '');
-            if (!cleanAadhaar || cleanAadhaar.length !== 12) {
-                setError('Aadhaar Number is mandatory for Loan customers (Must be 12 digits).');
-                setActiveSectionIndex(0);
-                return;
+            if (isLoan) {
+                const cleanAadhaar = aadharNumber.replace(/\s+/g, '');
+                if (!cleanAadhaar || cleanAadhaar.length !== 12) {
+                    setError('Aadhaar Number is mandatory for Loan customers (Must be 12 digits).');
+                    setActiveSectionIndex(0);
+                    return;
+                }
+                if (!aadharFile && !aadharFileUrl) {
+                    setError('Please upload the Aadhaar Card document for identity verification.');
+                    setActiveSectionIndex(0);
+                    return;
+                }
+                if (!panFile && !panFileUrl) {
+                    setError('Please upload the PAN Card document for identity verification.');
+                    setActiveSectionIndex(0);
+                    return;
+                }
             }
-            if (!aadharFile && !aadharFileUrl) {
-                setError('Please upload the Aadhaar Card document for identity verification.');
-                setActiveSectionIndex(0);
-                return;
-            }
-            if (!panFile && !panFileUrl) {
-                setError('Please upload the PAN Card document for identity verification.');
-                setActiveSectionIndex(0);
-                return;
-            }
-        }
 
-        // Validate Address
-        if (!address.trim() || !pincode.trim() || !city.trim() || !district.trim()) {
-            setError('Please fill in complete Address details.');
-            setActiveSectionIndex(isLoan ? 3 : 1);
-            return;
+            // Validate Address
+            if (!address.trim() || !pincode.trim() || !city.trim() || !district.trim()) {
+                setError('Please fill in complete Address details.');
+                setActiveSectionIndex(isLoan ? 3 : 1);
+                return;
+            }
         }
 
         // If Business Income, pre-suggest the reason if empty
@@ -2375,43 +2746,45 @@ export default function CustomerDataEntryPage() {
             return;
         }
 
-        // Final validation
-        if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
-        if (!customerType) { setError('Please select a Customer Type.'); setActiveSectionIndex(0); return; }
-        if (!product) { setError('Please select a Product.'); setActiveSectionIndex(0); return; }
-        if (!amount || Number(amount) <= 0) { setError('Please enter a valid positive Amount.'); setActiveSectionIndex(0); return; }
-        if (!phoneNumber.trim()) { setError('Please enter Phone Number.'); setActiveSectionIndex(0); return; }
-        if (!address.trim() || !pincode.trim() || !city.trim() || !district.trim()) {
-            setError('Please fill in complete Address details.');
-            setActiveSectionIndex(isLoan ? 3 : 1);
-            return;
-        }
-        if (!entryPersonName) {
-            setError('Please select Your Name (Data Enterer).');
-            setActiveSectionIndex(sections.length - 1);
-            return;
+        if (!isLocalhostPreview) {
+            // Final validation
+            if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
+            if (!customerType) { setError('Please select a Customer Type.'); setActiveSectionIndex(0); return; }
+            if (!product) { setError('Please select a Product.'); setActiveSectionIndex(0); return; }
+            if (!amount || Number(amount) <= 0) { setError('Please enter a valid positive Amount.'); setActiveSectionIndex(0); return; }
+            if (!phoneNumber.trim()) { setError('Please enter Phone Number.'); setActiveSectionIndex(0); return; }
+            if (!address.trim() || !pincode.trim() || !city.trim() || !district.trim()) {
+                setError('Please fill in complete Address details.');
+                setActiveSectionIndex(isLoan ? 3 : 1);
+                return;
+            }
+            if (!entryPersonName) {
+                setError('Please select Your Name (Data Enterer).');
+                setActiveSectionIndex(sections.length - 1);
+                return;
+            }
+
+            if (isLoan) {
+                const cleanAadhaar = aadharNumber.replace(/\s+/g, '');
+                if (!cleanAadhaar || cleanAadhaar.length !== 12) {
+                    setError('Aadhaar Number is mandatory for Loan customers (Must be 12 digits).');
+                    setActiveSectionIndex(0);
+                    return;
+                }
+                if (!aadharFile && !aadharFileUrl) {
+                    setError('Please upload the Aadhaar Card document for identity verification.');
+                    setActiveSectionIndex(0);
+                    return;
+                }
+                if (!panFile && !panFileUrl) {
+                    setError('Please upload the PAN Card document for identity verification.');
+                    setActiveSectionIndex(0);
+                    return;
+                }
+            }
         }
 
-        if (isLoan) {
-            const cleanAadhaar = aadharNumber.replace(/\s+/g, '');
-            if (!cleanAadhaar || cleanAadhaar.length !== 12) {
-                setError('Aadhaar Number is mandatory for Loan customers (Must be 12 digits).');
-                setActiveSectionIndex(0);
-                return;
-            }
-            if (!aadharFile && !aadharFileUrl) {
-                setError('Please upload the Aadhaar Card document for identity verification.');
-                setActiveSectionIndex(0);
-                return;
-            }
-            if (!panFile && !panFileUrl) {
-                setError('Please upload the PAN Card document for identity verification.');
-                setActiveSectionIndex(0);
-                return;
-            }
-        }
-
-        await executeCustomerSave(entryPersonName);
+        await executeCustomerSave(entryPersonName || (isLocalhostPreview ? (currentUser?.email || 'Localhost Preview') : ''));
     };
 
     const customerTypeOptions: BoardSelectOption[] = useMemo(() => [
@@ -2578,7 +2951,11 @@ export default function CustomerDataEntryPage() {
                         </p>
                     </div>
                 ) : (
-                    <form onSubmit={step === 1 ? handlePanLookup : handleSubmit} className="space-y-4">
+                    <form
+                        noValidate={isLocalhostPreview}
+                        onSubmit={step === 1 ? handlePanLookup : handleSubmit}
+                        className="space-y-4"
+                    >
 
                         {/* STEP 1: Elevated Petrol-Teal Branded Verification Card */}
                         {step === 1 && (
@@ -2679,11 +3056,15 @@ export default function CustomerDataEntryPage() {
                                             type="submit"
                                             variant="primary"
                                             size="large"
-                                            disabled={isLoading || panNumber.length < 10}
+                                            disabled={isLoading || (!isLocalhostPreview && panNumber.length < 10)}
                                             trailingIcon={isLoading ? undefined : RiArrowRightLine}
                                             className="w-full"
                                         >
-                                            {isLoading ? <SpinnerGlyph size="sm" className="text-current" /> : 'Verify PAN'}
+                                            {isLoading
+                                                ? <SpinnerGlyph size="sm" className="text-current" />
+                                                : isLocalhostPreview && panNumber.length < 10
+                                                    ? 'Continue (Localhost Preview)'
+                                                    : 'Verify PAN'}
                                         </Button>
                                     </div>
                                 </div>
@@ -2693,6 +3074,15 @@ export default function CustomerDataEntryPage() {
                         {/* STEP 2: Multi-Section Form with Elevated Tray + Stepper Rail */}
                         {step === 2 && (
                             <div className="space-y-4">
+
+                                {isLocalhostPreview && (
+                                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-separator-border bg-status-yellow-background px-4 py-2 text-status-yellow-text">
+                                        <span className="text-caption-1-medium">
+                                            Localhost preview mode — mandatory field & document checks are temporarily relaxed.
+                                        </span>
+                                        <Chip variant="caption" color="yellow">Dev Only</Chip>
+                                    </div>
+                                )}
 
                                 {existingRecord && (
                                     <div className="flex items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-primary-default px-4 py-3 shadow-card">
@@ -2826,7 +3216,16 @@ export default function CustomerDataEntryPage() {
                                                             <BoardSelect
                                                                 ariaLabel="Loan Product"
                                                                 value={product}
-                                                                onChange={(val) => setProduct(val)}
+                                                                onChange={(val) => {
+                                                                    const prevWasBiz = isBusinessLoanProduct(product);
+                                                                    const nextIsBiz = isBusinessLoanProduct(val);
+                                                                    setProduct(val);
+                                                                    if (nextIsBiz && incomeCategory !== 'business') {
+                                                                        handleIncomeCategoryChange('business');
+                                                                    } else if (!nextIsBiz && prevWasBiz && val === 'Personal Loan') {
+                                                                        handleIncomeCategoryChange('salaried');
+                                                                    }
+                                                                }}
                                                                 options={productOptions}
                                                                 placeholder="Select product"
                                                             />
@@ -3279,85 +3678,111 @@ export default function CustomerDataEntryPage() {
                                                 </div>
                                             )}
 
-                                            {/* SECTION 3: Work & Office Details */}
+                                            {/* SECTION 3: Business Details (for Business Loan / MSME) or Work & Office Details */}
                                             {activeSectionIndex === 2 && (
-                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                    <Field label="Income Type">
-                                                        <BoardSelect
-                                                            ariaLabel="Income Type"
-                                                            value={incomeType}
-                                                            onChange={setIncomeType}
-                                                            options={incomeTypeOptions}
-                                                            placeholder="Select income type"
-                                                        />
-                                                    </Field>
+                                                isBusinessLoan ? (
+                                                    <BusinessDetailsSection
+                                                        applicantPan={panNumber}
+                                                        companyName={companyName}
+                                                        onCompanyNameChange={setCompanyName}
+                                                        incomeType={incomeType}
+                                                        onIncomeTypeChange={setIncomeType}
+                                                        incomeTypeOptions={incomeTypeOptions}
+                                                        designation={designation}
+                                                        onDesignationChange={setDesignation}
+                                                        yearlyIncomeRange={yearlyIncomeRange}
+                                                        onYearlyIncomeRangeChange={setYearlyIncomeRange}
+                                                        yearlyIncomeOptions={yearlyIncomeOptions}
+                                                        officialEmail={officialEmail}
+                                                        onOfficialEmailChange={setOfficialEmail}
+                                                        officePhone={officePhone}
+                                                        onOfficePhoneChange={setOfficePhone}
+                                                        officeAddress={officeAddress}
+                                                        onOfficeAddressChange={setOfficeAddress}
+                                                        officeLandmark={officeLandmark}
+                                                        onOfficeLandmarkChange={setOfficeLandmark}
+                                                        businessDetails={businessDetails}
+                                                        onChangeBusinessDetails={updateBusinessDetails}
+                                                    />
+                                                ) : (
+                                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                        <Field label="Income Type">
+                                                            <BoardSelect
+                                                                ariaLabel="Income Type"
+                                                                value={incomeType}
+                                                                onChange={setIncomeType}
+                                                                options={incomeTypeOptions}
+                                                                placeholder="Select income type"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Company / Firm">
-                                                        <FormInput
-                                                            type="text"
-                                                            value={companyName}
-                                                            onChange={(e) => setCompanyName(e.target.value)}
-                                                            placeholder="Employer or business name"
-                                                        />
-                                                    </Field>
+                                                        <Field label="Company / Firm">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={companyName}
+                                                                onChange={(e) => setCompanyName(e.target.value)}
+                                                                placeholder="Employer or business name"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Designation">
-                                                        <FormInput
-                                                            type="text"
-                                                            value={designation}
-                                                            onChange={(e) => setDesignation(e.target.value)}
-                                                            placeholder="Role / title"
-                                                        />
-                                                    </Field>
+                                                        <Field label="Designation">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={designation}
+                                                                onChange={(e) => setDesignation(e.target.value)}
+                                                                placeholder="Role / title"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Yearly Income Range">
-                                                        <BoardSelect
-                                                            ariaLabel="Yearly Income Range"
-                                                            value={yearlyIncomeRange}
-                                                            onChange={setYearlyIncomeRange}
-                                                            options={yearlyIncomeOptions}
-                                                            placeholder="Select range"
-                                                        />
-                                                    </Field>
+                                                        <Field label="Yearly Income Range">
+                                                            <BoardSelect
+                                                                ariaLabel="Yearly Income Range"
+                                                                value={yearlyIncomeRange}
+                                                                onChange={setYearlyIncomeRange}
+                                                                options={yearlyIncomeOptions}
+                                                                placeholder="Select range"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Work Email">
-                                                        <FormInput
-                                                            type="email"
-                                                            value={officialEmail}
-                                                            onChange={(e) => setOfficialEmail(e.target.value)}
-                                                            placeholder="name@company.com"
-                                                            dir="ltr"
-                                                        />
-                                                    </Field>
+                                                        <Field label="Work Email">
+                                                            <FormInput
+                                                                type="email"
+                                                                value={officialEmail}
+                                                                onChange={(e) => setOfficialEmail(e.target.value)}
+                                                                placeholder="name@company.com"
+                                                                dir="ltr"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Office Phone">
-                                                        <FormInput
-                                                            type="tel"
-                                                            value={officePhone}
-                                                            onChange={(e) => setOfficePhone(e.target.value)}
-                                                            placeholder="0361-XXXXXXX"
-                                                            dir="ltr"
-                                                        />
-                                                    </Field>
+                                                        <Field label="Office Phone">
+                                                            <FormInput
+                                                                type="tel"
+                                                                value={officePhone}
+                                                                onChange={(e) => setOfficePhone(e.target.value)}
+                                                                placeholder="0361-XXXXXXX"
+                                                                dir="ltr"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Office Address & PIN" className="md:col-span-2">
-                                                        <FormInput
-                                                            type="text"
-                                                            value={officeAddress}
-                                                            onChange={(e) => setOfficeAddress(e.target.value)}
-                                                            placeholder="Full workplace address with PIN"
-                                                        />
-                                                    </Field>
+                                                        <Field label="Office Address & PIN" className="md:col-span-2">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={officeAddress}
+                                                                onChange={(e) => setOfficeAddress(e.target.value)}
+                                                                placeholder="Full workplace address with PIN"
+                                                            />
+                                                        </Field>
 
-                                                    <Field label="Office Landmark" className="md:col-span-2">
-                                                        <FormInput
-                                                            type="text"
-                                                            value={officeLandmark}
-                                                            onChange={(e) => setOfficeLandmark(e.target.value)}
-                                                            placeholder="Nearby landmark"
-                                                        />
-                                                    </Field>
-                                                </div>
+                                                        <Field label="Office Landmark" className="md:col-span-2">
+                                                            <FormInput
+                                                                type="text"
+                                                                value={officeLandmark}
+                                                                onChange={(e) => setOfficeLandmark(e.target.value)}
+                                                                placeholder="Nearby landmark"
+                                                            />
+                                                        </Field>
+                                                    </div>
+                                                )
                                             )}
 
                                             {/* SECTION 4: Addresses */}
@@ -3378,15 +3803,6 @@ export default function CustomerDataEntryPage() {
                                                             <SegmentedControlItem id="business">Business</SegmentedControlItem>
                                                         </SegmentedControl>
                                                     </div>
-
-                                                    {incomeCategory === 'business' && (
-                                                        <div className="flex items-center gap-2.5 rounded-xl border border-separator-border bg-status-yellow-background px-3.5 py-2.5 text-status-yellow-text">
-                                                            <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
-                                                            <span className="text-body-2-medium">
-                                                                Business underwriting pending — save directly after completing address.
-                                                            </span>
-                                                        </div>
-                                                    )}
 
                                                     {/* Current Residence */}
                                                     <div className="space-y-4">
@@ -3683,22 +4099,32 @@ export default function CustomerDataEntryPage() {
                                             {/* SECTION 5: Banking & References */}
                                             {activeSectionIndex === 4 && (
                                                 <div className="space-y-6">
-                                                    {incomeCategory === 'business' && (
-                                                        <div className="flex items-center gap-2.5 rounded-xl border border-separator-border bg-status-yellow-background px-3.5 py-2.5 text-status-yellow-text">
-                                                            <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
-                                                            <span className="text-body-2-medium">
-                                                                Business underwriting pending.
-                                                            </span>
-                                                        </div>
-                                                    )}
-
-                                                    {/* Salary Account */}
+                                                    {/* Primary Bank Account (Business Current/CC or Salary Account) */}
                                                     <div className="space-y-4">
-                                                        <SectionHeading title="Salary Account" icon={RiBankLine} accent="teal" />
+                                                        <SectionHeading
+                                                            title={isBusinessLoan ? 'Primary Business Bank Account' : 'Salary Account'}
+                                                            icon={RiBankLine}
+                                                            accent="teal"
+                                                            trailing={
+                                                                isBusinessLoan ? (
+                                                                    <SegmentedControl
+                                                                        aria-label="Business account type"
+                                                                        selectedKeys={new Set([businessDetails.businessAccountType])}
+                                                                        onSelectionChange={(keys) => {
+                                                                            const val = Array.from(keys)[0] as BusinessAccountType | undefined;
+                                                                            if (val) updateBusinessDetails({ businessAccountType: val });
+                                                                        }}
+                                                                    >
+                                                                        <SegmentedControlItem id="current">Current A/c</SegmentedControlItem>
+                                                                        <SegmentedControlItem id="cc_od">CC / OD</SegmentedControlItem>
+                                                                    </SegmentedControl>
+                                                                ) : null
+                                                            }
+                                                        />
                                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                                             <Field label="Bank Name">
                                                                 <BankSelect
-                                                                    ariaLabel="Salary Bank Name"
+                                                                    ariaLabel={isBusinessLoan ? 'Primary Business Bank Name' : 'Salary Bank Name'}
                                                                     value={salaryBankName}
                                                                     onChange={setSalaryBankName}
                                                                     banks={BANK_OPTIONS}
@@ -3721,15 +4147,78 @@ export default function CustomerDataEntryPage() {
                                                                     type="text"
                                                                     value={salaryAccountNumber}
                                                                     onChange={(e) => setSalaryAccountNumber(e.target.value)}
-                                                                    placeholder="Account no."
+                                                                    placeholder={isBusinessLoan ? 'Current / CC account no.' : 'Account no.'}
                                                                     dir="ltr"
                                                                     mono
                                                                 />
                                                             </Field>
+
+                                                            {isBusinessLoan && businessDetails.businessAccountType === 'cc_od' && (
+                                                                <>
+                                                                    <Field label="Sanctioned CC / OD Limit (₹)">
+                                                                        <NumericFormat
+                                                                            customInput={FormInput}
+                                                                            prefix="₹"
+                                                                            mono
+                                                                            value={businessDetails.ccSanctionedLimit}
+                                                                            onValueChange={(values) =>
+                                                                                updateBusinessDetails({ ccSanctionedLimit: values.value || '' })
+                                                                            }
+                                                                            thousandSeparator=","
+                                                                            thousandsGroupStyle="lakh"
+                                                                            placeholder="e.g. 50,00,000"
+                                                                        />
+                                                                    </Field>
+
+                                                                    <Field label="Drawing Power (DP) (₹)">
+                                                                        <NumericFormat
+                                                                            customInput={FormInput}
+                                                                            prefix="₹"
+                                                                            mono
+                                                                            value={businessDetails.ccDrawingPower}
+                                                                            onValueChange={(values) =>
+                                                                                updateBusinessDetails({ ccDrawingPower: values.value || '' })
+                                                                            }
+                                                                            thousandSeparator=","
+                                                                            thousandsGroupStyle="lakh"
+                                                                            placeholder="e.g. 45,00,000"
+                                                                        />
+                                                                    </Field>
+                                                                </>
+                                                            )}
                                                         </div>
                                                     </div>
 
-                                                    {/* Salary Slips */}
+                                                    {/* 1-Year Business Bank Statement & GST Upload Tray (Business Loan / MSME) */}
+                                                    {isBusinessLoan && (
+                                                        <BusinessStatementUploadTray
+                                                            primaryAccountType={businessDetails.businessAccountType}
+                                                            primaryBankName={
+                                                                salaryBankName === 'Other Bank / NBFC'
+                                                                    ? customBankName
+                                                                    : salaryBankName
+                                                            }
+                                                            notGstRegistered={businessDetails.notGstRegistered}
+                                                            statements={businessStatements}
+                                                            onUploadStatement={handleBusinessStatementUpload}
+                                                            onUpdateStatement={(id, patch) =>
+                                                                setBusinessStatements((prev) =>
+                                                                    prev.map((s) => (s.id === id ? { ...s, ...patch } : s))
+                                                                )
+                                                            }
+                                                            onRemoveStatement={(id) =>
+                                                                setBusinessStatements((prev) => prev.filter((s) => s.id !== id))
+                                                            }
+                                                            gstReturns={businessGstReturns}
+                                                            onUploadGstReturn={handleBusinessGstUpload}
+                                                            onRemoveGstReturn={(id) =>
+                                                                setBusinessGstReturns((prev) => prev.filter((g) => g.id !== id))
+                                                            }
+                                                        />
+                                                    )}
+
+                                                    {/* Salary Slips (Salaried Loan Profiles only) */}
+                                                    {!isBusinessLoan && (
                                                     <div className="space-y-4 border-t border-separator-border pt-5">
                                                         <SectionHeading
                                                             title="Salary Slips"
@@ -3894,6 +4383,7 @@ export default function CustomerDataEntryPage() {
                                                             </div>
                                                         )}
                                                     </div>
+                                                    )}
 
                                                     {/* References */}
                                                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 border-t border-separator-border pt-5">
@@ -4048,15 +4538,51 @@ export default function CustomerDataEntryPage() {
                                             {/* SECTION 6: Loan Eligibility Calculator */}
                                             {activeSectionIndex === 5 && (
                                                 <div className="space-y-5">
-                                                    {incomeCategory === 'business' && (
-                                                        <div className="flex items-center gap-2.5 rounded-xl border border-separator-border bg-status-yellow-background px-3.5 py-2.5 text-status-yellow-text">
-                                                            <RiErrorWarningLine className="size-4 shrink-0" aria-hidden />
-                                                            <span className="text-body-2-medium">
-                                                                Business underwriting pending — matrix currently calibrated for salaried applicants.
-                                                            </span>
-                                                        </div>
-                                                    )}
+                                                    {isBusinessLoan ? (
+                                                        <>
+                                                            <BusinessStatementUploadTray
+                                                                compact
+                                                                primaryAccountType={businessDetails.businessAccountType}
+                                                                primaryBankName={
+                                                                    salaryBankName === 'Other Bank / NBFC'
+                                                                        ? customBankName
+                                                                        : salaryBankName
+                                                                }
+                                                                notGstRegistered={businessDetails.notGstRegistered}
+                                                                statements={businessStatements}
+                                                                onUploadStatement={handleBusinessStatementUpload}
+                                                                onUpdateStatement={(id, patch) =>
+                                                                    setBusinessStatements((prev) =>
+                                                                        prev.map((s) => (s.id === id ? { ...s, ...patch } : s))
+                                                                    )
+                                                                }
+                                                                onRemoveStatement={(id) =>
+                                                                    setBusinessStatements((prev) => prev.filter((s) => s.id !== id))
+                                                                }
+                                                                gstReturns={businessGstReturns}
+                                                                onUploadGstReturn={handleBusinessGstUpload}
+                                                                onRemoveGstReturn={(id) =>
+                                                                    setBusinessGstReturns((prev) => prev.filter((g) => g.id !== id))
+                                                                }
+                                                                onAnalyzeClick={handleAnalyzeBusinessStatement}
+                                                                isAnalyzing={isAnalyzingStatement}
+                                                            />
 
+                                                            {analysisBanner && (
+                                                                <div className="flex items-start gap-2.5 rounded-xl border border-separator-border bg-status-lime-background px-3.5 py-2.5 text-status-lime-text">
+                                                                    <RiCheckboxCircleLine className="mt-0.5 size-4 shrink-0" aria-hidden />
+                                                                    <span className="text-body-2-medium">{analysisBanner}</span>
+                                                                </div>
+                                                            )}
+
+                                                            <BusinessLoanEligibilitySection
+                                                                state={businessEligibility}
+                                                                onChange={updateBusinessEligibility}
+                                                                businessSector={businessDetails.businessSector}
+                                                            />
+                                                        </>
+                                                    ) : (
+                                                        <>
                                                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                                                         {/* LEFT: Inputs & Terms (7 cols) */}
                                                         <div className="lg:col-span-7 space-y-4">
@@ -4504,6 +5030,8 @@ export default function CustomerDataEntryPage() {
                                                             </span>
                                                         </div>
                                                     </div>
+                                                        </>
+                                                    )}
 
                                                     {/* Compact Application Export Strip */}
                                                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-separator-border bg-background-secondary-default px-4 py-3">

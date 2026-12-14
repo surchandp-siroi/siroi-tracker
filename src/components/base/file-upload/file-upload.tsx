@@ -305,12 +305,12 @@ export function FileUpload({
         className={cx(
           "absolute inset-0 flex flex-col items-center justify-center gap-3.5",
           staggerContainer(idleReveal),
-          busy && "pointer-events-none",
+          busy && "pointer-events-none opacity-0",
         )}
       >
-        <span className="t-stagger-line t-stagger-line--1 flex size-10 items-center justify-center rounded-full bg-file-upload-icon-background p-2.5">
+        <span className="t-stagger-line t-stagger-line--1 flex size-10 items-center justify-center rounded-full border border-border-button-default bg-background-primary-default p-2 shadow-2xs transition-colors duration-150 group-hover:border-accent-500/40">
           <RiUploadCloud2Line
-            className="size-6 shrink-0 text-file-upload-icon-foreground transition-colors duration-150 ease group-hover:text-file-upload-icon-foreground-hover"
+            className="size-5 shrink-0 text-foreground-icon-secondary transition-colors duration-150 ease group-hover:text-accent-600"
             aria-hidden
           />
         </span>
@@ -337,7 +337,7 @@ export function FileUpload({
         className={cx(
           "absolute inset-0 flex flex-col items-center justify-center",
           staggerContainer(busyReveal),
-          !busy && "pointer-events-none",
+          !busy && "pointer-events-none opacity-0",
         )}
       >
         <span className="t-stagger-line t-stagger-line--1 flex size-10 items-center justify-center rounded-full border border-border-button-default bg-background-primary-default p-2">
