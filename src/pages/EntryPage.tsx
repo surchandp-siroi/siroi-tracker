@@ -397,6 +397,37 @@ const generateMonthlyOptions = () => {
 const DAILY_OPTIONS = generateDailyOptions();
 const MONTHLY_OPTIONS = generateMonthlyOptions();
 
+const getMonthDateBounds = (isoOrYm: string): { ym: string; monthStart: string; monthEnd: string } => {
+    const safeYm = /^\d{4}-\d{2}/.test(isoOrYm || '')
+        ? isoOrYm.substring(0, 7)
+        : new Date().toISOString().substring(0, 7);
+    const [yearNum, monthNum] = safeYm.split('-').map(Number);
+    const lastDay = new Date(yearNum, monthNum, 0).getDate();
+    return {
+        ym: safeYm,
+        monthStart: `${safeYm}-01`,
+        monthEnd: `${safeYm}-${String(lastDay).padStart(2, '0')}`,
+    };
+};
+
+const matchesStatusFilter = (item: EntryItem, targetStatus: string): boolean => {
+    if (targetStatus === 'ALL') return true;
+    const itemStatus = String(item.fileStatus || '').trim();
+    const itemCategory = String(item.category || '').trim();
+    const isLoanItem = itemCategory === 'Loan' || (!itemCategory && Boolean(item.product));
+
+    if (targetStatus === 'Disbursed') {
+        return isLoanItem && itemStatus === 'Disbursed';
+    }
+    if (targetStatus === 'Issued') {
+        return itemStatus === 'Issued' || itemStatus === 'POLICY ISSUED';
+    }
+    if (targetStatus === 'Sold') {
+        return itemStatus === 'Sold' || (itemCategory === 'Forex' && itemStatus === 'Disbursed');
+    }
+    return itemStatus === targetStatus;
+};
+
 export default function DataEntryTerminal() {
     const { user, isInitialized, logout } = useAuthStore();
     const navigate = useNavigate();
@@ -423,6 +454,19 @@ export default function DataEntryTerminal() {
     });
     const [showStartDatePicker, setShowStartDatePicker] = useState(false);
     const [showEndDatePicker, setShowEndDatePicker] = useState(false);
+
+    const { ym: selectedMonthYm, monthStart, monthEnd } = useMemo(
+        () => getMonthDateBounds(dateStr),
+        [dateStr],
+    );
+    const isMultiEntryView = entryMode === 'monthly' || dateSelectionType === 'range';
+    const defaultRowDate = useMemo(() => {
+        if (entryMode === 'monthly') {
+            const todayIso = new Date().toISOString().split('T')[0];
+            return todayIso.startsWith(selectedMonthYm) ? todayIso : monthStart;
+        }
+        return dateSelectionType === 'range' ? endDateStr : dateStr;
+    }, [entryMode, selectedMonthYm, monthStart, dateSelectionType, endDateStr, dateStr]);
 
     const [items, setItems] = useState<EntryItem[]>([]);
     const [smartPrompt, setSmartPrompt] = useState<string>('');
@@ -604,16 +648,9 @@ export default function DataEntryTerminal() {
                 }
             }
 
-            // 2. Status Filter
-            if (statusFilter !== 'ALL') {
-                const itemStatus = (item.fileStatus || '') as string;
-                if (statusFilter === 'Disbursed') {
-                    if (itemStatus !== 'Disbursed' && itemStatus !== 'Issued' && itemStatus !== 'POLICY ISSUED' && itemStatus !== 'Sold') return false;
-                } else if (statusFilter === 'Sold') {
-                    if (itemStatus !== 'Sold' && !(item.category === 'Forex' && (itemStatus === 'Disbursed' || itemStatus === 'Sold'))) return false;
-                } else if (itemStatus !== statusFilter) {
-                    return false;
-                }
+            // 2. Status Filter (shared predicate with toolbar status pills)
+            if (statusFilter !== 'ALL' && !matchesStatusFilter(item, statusFilter)) {
+                return false;
             }
 
             // 3. Search query filter
@@ -807,11 +844,14 @@ export default function DataEntryTerminal() {
     }, [branchStaff, orgMembers, getStaffColorToken]);
 
     const exportPeriodLabel = useMemo(() => {
+        if (entryMode === 'monthly') {
+            return selectedMonthYm;
+        }
         if (dateSelectionType === 'range') {
             return `${startDateStr} to ${endDateStr}`;
         }
-        return entryMode === 'monthly' ? dateStr.substring(0, 7) : dateStr;
-    }, [dateSelectionType, startDateStr, endDateStr, entryMode, dateStr]);
+        return dateStr;
+    }, [dateSelectionType, startDateStr, endDateStr, entryMode, selectedMonthYm, dateStr]);
 
     const assistantLiveContext = useMemo<EntryLiveContext>(() => {
         const missingRepaymentBankRows = items.filter((it) => {
@@ -1142,6 +1182,11 @@ export default function DataEntryTerminal() {
     // Derived mode
     const isDailyMode = entryMode === 'daily';
     const modeLabel = isDailyMode ? 'Daily Direct Tracking' : 'Monthly Batch Tracking';
+    const activeContextKey = entryMode === 'monthly'
+        ? `${activeBranchId}_${selectedMonthYm}_monthly`
+        : dateSelectionType === 'single'
+            ? `${activeBranchId}_${dateStr}_daily`
+            : `${activeBranchId}_${startDateStr}_${endDateStr}_daily`;
 
     useEffect(() => {
         if (!activeBranchId) return;
@@ -1149,9 +1194,7 @@ export default function DataEntryTerminal() {
         let isCancelled = false;
         const reqId = ++fetchSeqRef.current;
 
-        const cacheKey = dateSelectionType === 'single'
-            ? `${activeBranchId}_${dateStr}_${entryMode}`
-            : `${activeBranchId}_${startDateStr}_${endDateStr}_${entryMode}`;
+        const cacheKey = activeContextKey;
 
         const fetchContext = async () => {
             loadedContextKeyRef.current = null;
@@ -1179,7 +1222,12 @@ export default function DataEntryTerminal() {
                         setEntryCreatedAt(data.createdAt || null);
                     }
 
-                    if (isValidProjectionRecord(data._proj)) {
+                    if (data._projSummary) {
+                        setIsProjectionLodged(Boolean(data._projSummary.lodged));
+                        setIsProjectionRelogged(Boolean(data._projSummary.relogged));
+                        setLodgedProjectionAmount(Number(data._projSummary.totalAmount) || 0);
+                        setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
+                    } else if (isValidProjectionRecord(data._proj)) {
                         setIsProjectionLodged(true);
                         setIsProjectionRelogged(isReloggedProjectionRecord(data._proj));
                         setLodgedProjectionAmount(data._proj.totalAmount || 0);
@@ -1206,13 +1254,22 @@ export default function DataEntryTerminal() {
                 }
 
                 let fetchPromise;
-                if (dateSelectionType === 'single') {
+                if (entryMode === 'monthly') {
+                    // Month mode aggregates all entries across the entire selected month (daily + any legacy monthly rows)
+                    fetchPromise = supabase
+                        .from('entries')
+                        .select('*')
+                        .eq('branchId', activeBranchId)
+                        .gte('entryDate', monthStart)
+                        .lte('entryDate', monthEnd)
+                        .order('entryDate', { ascending: true });
+                } else if (dateSelectionType === 'single') {
                     fetchPromise = supabase
                         .from('entries')
                         .select('*')
                         .eq('branchId', activeBranchId)
                         .eq('entryDate', dateStr)
-                        .eq('mode', entryMode);
+                        .eq('mode', 'daily');
                 } else {
                     fetchPromise = supabase
                         .from('entries')
@@ -1220,7 +1277,7 @@ export default function DataEntryTerminal() {
                         .eq('branchId', activeBranchId)
                         .gte('entryDate', startDateStr)
                         .lte('entryDate', endDateStr)
-                        .eq('mode', entryMode)
+                        .eq('mode', 'daily')
                         .order('entryDate', { ascending: true });
                 }
 
@@ -1234,7 +1291,7 @@ export default function DataEntryTerminal() {
                 if (isCancelled || reqId !== fetchSeqRef.current) return;
 
                 if (snap && snap.length > 0) {
-                    if (dateSelectionType === 'single') {
+                    if (!isMultiEntryView) {
                         const achievementData = snap.find((e: any) => !e.recordType || e.recordType === 'achievement');
                         const projectionData = snap.find((e: any) => e.recordType === 'projection');
 
@@ -1243,6 +1300,7 @@ export default function DataEntryTerminal() {
                                 ...it,
                                 _entryId: achievementData.id,
                                 _entryDate: achievementData.entryDate,
+                                _entryMode: achievementData.mode || 'daily',
                             }));
                             const visibleNormItems = isSharju
                                 ? rawNormItems
@@ -1286,7 +1344,7 @@ export default function DataEntryTerminal() {
                             setProjectionInputs({ Loan: 0, Insurance: 0, Forex: 0, Consultancy: 0, Investments: 0 });
                         }
                     } else {
-                        // Range mode: Aggregate items across all achievement entries in the range
+                        // Range / Month mode: Aggregate items across all achievement entries in the window
                         const achievementEntries = snap.filter((e: any) => !e.recordType || e.recordType === 'achievement');
                         const projectionEntries = snap.filter((e: any) => e.recordType === 'projection');
 
@@ -1301,30 +1359,48 @@ export default function DataEntryTerminal() {
                                     date: it.date || entry.entryDate,
                                     _entryId: entry.id,
                                     _entryDate: entry.entryDate,
+                                    _entryMode: entry.mode || 'daily',
                                 }));
                             });
                         });
 
+                        const validProjectionEntries = projectionEntries.filter(isValidProjectionRecord);
+                        const totalProj = validProjectionEntries.reduce((sum: number, p: any) => sum + (Number(p.totalAmount) || 0), 0);
+                        const projSummary = {
+                            lodged: validProjectionEntries.length > 0,
+                            relogged: validProjectionEntries.length > 0 && validProjectionEntries.every(isReloggedProjectionRecord),
+                            totalAmount: totalProj,
+                        };
+
                         if (achievementEntries.length > 0) {
                             setHasExistingEntry(true);
-                            fetchCache.current[cacheKey] = { items: aggregatedItems, _proj: projectionEntries[0] || null, id: achievementEntries[0].id, createdAt: achievementEntries[0].createdAt };
+                            fetchCache.current[cacheKey] = {
+                                items: aggregatedItems,
+                                _proj: projectionEntries[0] || null,
+                                _projSummary: projSummary,
+                                id: achievementEntries[0].id,
+                                createdAt: achievementEntries[0].createdAt,
+                            };
                             setItems(aggregatedItems);
                             setCurrentEntryId(achievementEntries[0].id);
                             setEntryCreatedAt(achievementEntries[0].createdAt || null);
                         } else {
-                            fetchCache.current[cacheKey] = { empty: true, items: [], _proj: projectionEntries[0] || null };
+                            fetchCache.current[cacheKey] = {
+                                empty: true,
+                                items: [],
+                                _proj: projectionEntries[0] || null,
+                                _projSummary: projSummary,
+                            };
                             setHasExistingEntry(false);
                             setItems([]);
                             setCurrentEntryId(null);
                             setEntryCreatedAt(null);
                         }
 
-                        const validProjectionEntries = projectionEntries.filter(isValidProjectionRecord);
-                        if (validProjectionEntries.length > 0) {
-                            const totalProj = validProjectionEntries.reduce((sum: number, p: any) => sum + (Number(p.totalAmount) || 0), 0);
+                        if (projSummary.lodged) {
                             setIsProjectionLodged(true);
-                            setIsProjectionRelogged(validProjectionEntries.every(isReloggedProjectionRecord));
-                            setLodgedProjectionAmount(totalProj);
+                            setIsProjectionRelogged(projSummary.relogged);
+                            setLodgedProjectionAmount(projSummary.totalAmount);
                         } else {
                             setIsProjectionLodged(false);
                             setIsProjectionRelogged(false);
@@ -1361,7 +1437,7 @@ export default function DataEntryTerminal() {
         return () => {
             isCancelled = true;
         };
-    }, [activeBranchId, dateStr, startDateStr, endDateStr, dateSelectionType, entryMode, branches, refreshTrigger]);
+    }, [activeBranchId, activeContextKey, dateStr, startDateStr, endDateStr, dateSelectionType, entryMode, isMultiEntryView, monthStart, monthEnd, branches, refreshTrigger]);
 
     const processFile = async (file: File) => {
         setIsParsing(true);
@@ -1619,7 +1695,7 @@ export default function DataEntryTerminal() {
     const handleAddItem = () => {
         const lastItem = items.length > 0 ? items[items.length - 1] : null;
         setItems([...items, {
-            date: dateSelectionType === 'range' ? endDateStr : dateStr,
+            date: defaultRowDate,
             staffName: lastItem?.staffName || '',
             customerName: '',
             category: (metricCategory && metricCategory !== 'All' ? (metricCategory === 'Consulting' ? 'Consultancy' : metricCategory as any) : (lastItem?.category || 'Loan')),
@@ -1737,7 +1813,7 @@ export default function DataEntryTerminal() {
                     arr[index].fileLogin = 'Online';
                     arr[index].channel = 'SIROI';
                     arr[index].disbursedAmount = Number(arr[index].amount) || 0;
-                    arr[index].disbursedDate = arr[index].date || (dateSelectionType === 'range' ? endDateStr : dateStr);
+                    arr[index].disbursedDate = arr[index].date || defaultRowDate;
                     arr[index].emiDate = '';
                     arr[index].sanctionedAmount = 0;
                     arr[index].repaymentBank = '';
@@ -1781,7 +1857,7 @@ export default function DataEntryTerminal() {
                 }
                 if (key === 'fileStatus' && (val === 'Sold' || val === 'Disbursed')) {
                     arr[index].disbursedAmount = Number(arr[index].amount) || 0;
-                    arr[index].disbursedDate = arr[index].date || (dateSelectionType === 'range' ? endDateStr : dateStr);
+                    arr[index].disbursedDate = arr[index].date || defaultRowDate;
                 }
             }
 
@@ -1810,12 +1886,12 @@ export default function DataEntryTerminal() {
         fetchCache.current = {};
 
         const stripMeta = (it: any) => {
-            const { _entryId, _entryDate, _isSessionEditing, ...rest } = it;
+            const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it;
             return rest;
         };
 
-        // If single mode and entry was already lodged in database, update or delete it directly
-        if (dateSelectionType === 'single' && hasExistingEntry && currentEntryId) {
+        // If single-day mode and entry was already lodged in database, update or delete it directly
+        if (!isMultiEntryView && hasExistingEntry && currentEntryId) {
             try {
                 let preservedHiddenItems: any[] = [];
                 if (!isSharju) {
@@ -1859,8 +1935,8 @@ export default function DataEntryTerminal() {
                 console.error("Failed to sync item removal to DB:", e);
                 setError("Failed to sync deletion to database: " + (e.message || ''));
             }
-        } else if (dateSelectionType === 'range' && (removedItem as any)?._entryId) {
-            // In range mode, immediately sync the specific entry that held this item
+        } else if (isMultiEntryView && (removedItem as any)?._entryId) {
+            // In range/month mode, immediately sync the specific entry that held this item
             const targetEntryId = (removedItem as any)._entryId;
             const remainingForThisEntry = remaining.filter(it => (it as any)._entryId === targetEntryId);
             try {
@@ -1930,36 +2006,14 @@ export default function DataEntryTerminal() {
             return;
         }
 
-        const expectedContextKey = dateSelectionType === 'single'
-            ? `${activeBranchId}_${dateStr}_${entryMode}`
-            : `${activeBranchId}_${startDateStr}_${endDateStr}_${entryMode}`;
+        const expectedContextKey = activeContextKey;
         if (isLoadingExisting || loadedContextKeyRef.current !== expectedContextKey) {
             setError("Data for the selected date is still loading. Please wait a moment and try again.");
             return;
         }
 
-        if (entryMode === 'monthly') {
-            if (user?.role !== 'admin' && !isBackdoor) {
-                setError("Branch users cannot lodge data in Monthly mode.");
-                return;
-            } else {
-                const execName = window.prompt("WARNING: The Month tab should be a cumulative sum of the daily records.\n\nPlease enter your name to confirm and lodge this monthly data:");
-                if (!execName || !execName.trim()) {
-                    setError("Monthly entry cancelled. Name is required.");
-                    return;
-                }
-                // Record in audit log
-                supabase.from('upload_audit_logs').insert({
-                    filename: 'Manual Monthly Lodge',
-                    uploaded_by: execName.trim(),
-                    email_id: user?.email,
-                    file_url: 'N/A'
-                }).then(({ error }) => { if (error) console.error("Audit log error:", error); });
-            }
-        }
-
         if (items.length === 0) {
-            if (hasExistingEntry && currentEntryId && dateSelectionType === 'single') {
+            if (hasExistingEntry && currentEntryId && !isMultiEntryView) {
                 const confirmDel = window.confirm("All line items have been removed. Do you want to permanently delete this record?");
                 if (confirmDel) {
                     setIsSaving(true);
@@ -2051,7 +2105,7 @@ export default function DataEntryTerminal() {
         setSuccess('');
 
         try {
-            if (dateSelectionType === 'single') {
+            if (!isMultiEntryView) {
                 const totalAmount = items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
 
                 const payload = {
@@ -2060,7 +2114,7 @@ export default function DataEntryTerminal() {
                     mode: entryMode,
                     recordType: 'achievement',
                     items: items.map(it => {
-                        const { _entryId, _entryDate, _isSessionEditing, ...rest } = it as any;
+                        const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it as any;
                         return rest;
                     }),
                     totalAmount,
@@ -2112,83 +2166,110 @@ export default function DataEntryTerminal() {
 
                 setCurrentEntryId(savedId);
             } else {
-                // Range Mode: Group items by their original entryDate (_entryDate), falling back to item.date or startDateStr
-                const dateGroups: Record<string, EntryItem[]> = {};
-                items.forEach(item => {
-                    const targetDateKey = (item as any)._entryDate || item.date || startDateStr;
-                    if (!dateGroups[targetDateKey]) dateGroups[targetDateKey] = [];
-                    dateGroups[targetDateKey].push(item);
-                });
+                // Range / Month Mode: Update existing entries by their exact _entryId (preserving mode),
+                // and upsert brand-new rows into their target daily entryDate.
+                const windowStart = entryMode === 'monthly' ? monthStart : startDateStr;
+                const windowEnd = entryMode === 'monthly' ? monthEnd : endDateStr;
 
-                // Fetch existing entries in this date range
-                const { data: existingEntries } = await supabase
+                let existingQuery = supabase
                     .from('entries')
-                    .select('id, entryDate, items, recordType')
+                    .select('id, entryDate, mode, items, recordType')
                     .eq('branchId', activeBranchId)
-                    .gte('entryDate', startDateStr)
-                    .lte('entryDate', endDateStr)
-                    .eq('mode', entryMode);
+                    .gte('entryDate', windowStart)
+                    .lte('entryDate', windowEnd);
+                if (entryMode !== 'monthly') {
+                    existingQuery = existingQuery.eq('mode', 'daily');
+                }
+                const { data: existingEntries } = await existingQuery;
 
                 const achievementEntries = existingEntries?.filter(e => !e.recordType || e.recordType === 'achievement') || [];
-                const handledEntryIds = new Set<string>();
+                const byEntryId = new Map<string, any>(achievementEntries.map(e => [e.id, e]));
 
-                for (const [d, groupItems] of Object.entries(dateGroups)) {
-                    const cleanGroupItems = groupItems.map(it => {
-                        const { _entryId, _entryDate, _isSessionEditing, ...rest } = it as any;
-                        return rest;
-                    });
+                // Group items by existing _entryId when available, otherwise by date (merged into daily entry for that date)
+                const groupsByEntryId = new Map<string, EntryItem[]>();
+                const newItemsByDate = new Map<string, EntryItem[]>();
 
-                    const existingForDate = achievementEntries.find(e => e.entryDate === d);
-                    if (existingForDate) {
-                        handledEntryIds.add(existingForDate.id);
-                        const preservedHidden = isSharju
-                            ? []
-                            : ((existingForDate.items || []) as any[]).filter((it: any) =>
-                                isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
-                            );
-                        const finalRangeItems = [...cleanGroupItems, ...preservedHidden];
-                        const groupTotal = finalRangeItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
-
-                        const { data: updData, error: updErr } = await supabase
-                            .from('entries')
-                            .update({
-                                items: finalRangeItems,
-                                totalAmount: groupTotal,
-                                recordType: 'achievement',
-                                authorId: user?.id,
-                                authorEmail: user?.email,
-                                location: user?.latestLocation || null
-                            })
-                            .eq('id', existingForDate.id)
-                            .select('id');
-                        if (updErr) throw updErr;
-                        if (!updData || updData.length === 0) {
-                            throw new Error(`Unable to update records for ${d}: Database permissions prevented update.`);
-                        }
+                items.forEach(item => {
+                    const existingId = (item as any)._entryId as string | undefined;
+                    if (existingId && byEntryId.has(existingId)) {
+                        const arr = groupsByEntryId.get(existingId) || [];
+                        arr.push(item);
+                        groupsByEntryId.set(existingId, arr);
                     } else {
-                        const groupTotal = cleanGroupItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
-                        const { data: insData, error: insErr } = await supabase
-                            .from('entries')
-                            .insert([{
-                                branchId: activeBranchId,
-                                entryDate: d,
-                                mode: entryMode,
-                                recordType: 'achievement',
-                                items: cleanGroupItems,
-                                totalAmount: groupTotal,
-                                authorId: user?.id,
-                                authorEmail: user?.email,
-                                location: user?.latestLocation || null,
-                                createdAt: new Date().toISOString()
-                            }])
-                            .select('id');
-                        if (insErr) throw insErr;
-                        if (insData?.[0]?.id) handledEntryIds.add(insData[0].id);
+                        const targetDateKey = (item as any)._entryDate || item.date || defaultRowDate;
+                        const existingDailyForDate = achievementEntries.find(
+                            e => e.entryDate === targetDateKey && (e.mode || 'daily') === 'daily'
+                        );
+                        if (existingDailyForDate) {
+                            const arr = groupsByEntryId.get(existingDailyForDate.id) || [];
+                            arr.push(item);
+                            groupsByEntryId.set(existingDailyForDate.id, arr);
+                        } else {
+                            const arr = newItemsByDate.get(targetDateKey) || [];
+                            arr.push(item);
+                            newItemsByDate.set(targetDateKey, arr);
+                        }
+                    }
+                });
+
+                const stripItemMeta = (it: any) => {
+                    const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it;
+                    return rest;
+                };
+
+                for (const [entryId, groupItems] of groupsByEntryId.entries()) {
+                    const existingRow = byEntryId.get(entryId);
+                    if (!existingRow) continue;
+                    const cleanGroupItems = groupItems.map(stripItemMeta);
+                    const preservedHidden = isSharju
+                        ? []
+                        : ((existingRow.items || []) as any[]).filter((it: any) =>
+                            isEntryItemFromHiddenConsultant(it, hiddenConsultantLookup)
+                        );
+                    const finalRangeItems = [...cleanGroupItems, ...preservedHidden];
+                    const groupTotal = finalRangeItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+
+                    const { data: updData, error: updErr } = await supabase
+                        .from('entries')
+                        .update({
+                            items: finalRangeItems,
+                            totalAmount: groupTotal,
+                            recordType: 'achievement',
+                            authorId: user?.id,
+                            authorEmail: user?.email,
+                            location: user?.latestLocation || null
+                        })
+                        .eq('id', entryId)
+                        .select('id');
+                    if (updErr) throw updErr;
+                    if (!updData || updData.length === 0) {
+                        throw new Error(`Unable to update records for ${existingRow.entryDate}: Database permissions prevented update.`);
                     }
                 }
 
-                // Range Mode intentionally ONLY upserts dates present in `dateGroups`.
-                // Never silently delete untouched dates in the range during Save; explicit deletions are
+                for (const [d, groupItems] of newItemsByDate.entries()) {
+                    const cleanGroupItems = groupItems.map(stripItemMeta);
+                    const groupTotal = cleanGroupItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0);
+                    const { error: insErr } = await supabase
+                        .from('entries')
+                        .insert([{
+                            branchId: activeBranchId,
+                            entryDate: d,
+                            mode: 'daily',
+                            recordType: 'achievement',
+                            items: cleanGroupItems,
+                            totalAmount: groupTotal,
+                            authorId: user?.id,
+                            authorEmail: user?.email,
+                            location: user?.latestLocation || null,
+                            createdAt: new Date().toISOString()
+                        }])
+                        .select('id');
+                    if (insErr) throw insErr;
+                }
+
+                // Multi-entry Mode intentionally ONLY upserts entries present in the groups above.
+                // Never silently delete untouched dates in the window during Save; explicit deletions are
                 // handled per-item in `handleRemoveItem` and per-selection in `handleDelete`.
             }
 
@@ -2408,7 +2489,7 @@ export default function DataEntryTerminal() {
     };
 
     const handleDelete = async () => {
-        if (!currentEntryId && dateSelectionType === 'single') return;
+        if (!currentEntryId && !isMultiEntryView) return;
 
         setIsDeleting(true);
         setError('');
@@ -2428,11 +2509,11 @@ export default function DataEntryTerminal() {
             fetchCache.current = {};
 
             const stripMeta = (it: any) => {
-                const { _entryId, _entryDate, _isSessionEditing, ...rest } = it;
+                const { _entryId, _entryDate, _entryMode, _isSessionEditing, ...rest } = it;
                 return rest;
             };
 
-            if (dateSelectionType === 'range') {
+            if (isMultiEntryView) {
                 // Group affected entries by their own `_entryId` so deleting in Range Mode never merges/overwrites another day
                 const affectedEntryIds = new Set<string>();
                 items.forEach((it, idx) => {
@@ -2840,7 +2921,7 @@ export default function DataEntryTerminal() {
             {/* Row 1 — BoardUI Data Entry Terminal & KPI Cards */}
             <EntryTopRow
                 timeContext={kpiTimeContext}
-                dateStr={dateStr}
+                dateStr={entryMode === 'monthly' ? monthEnd : dateSelectionType === 'range' ? endDateStr : dateStr}
                 branchId={activeBranchId}
                 branchName={resolvedBranchDisplay}
                 fallbackMonthlyTarget={Number(branchDetails?.monthlyTarget) || 0}
@@ -3085,7 +3166,9 @@ export default function DataEntryTerminal() {
                                     setEntryMode(next);
                                     const today = new Date().toISOString().split('T')[0];
                                     if (next === 'monthly') {
-                                        setDateStr(today >= '2026-01-01' ? today.substring(0, 7) + '-01' : '2026-01-01');
+                                        const anchorDate = dateSelectionType === 'range' ? endDateStr : dateStr;
+                                        const anchorYm = anchorDate >= '2026-01-01' ? anchorDate.substring(0, 7) : today.substring(0, 7);
+                                        setDateStr(anchorYm + '-01');
                                     } else {
                                         setDateStr(today >= '2026-01-01' ? today : '2026-01-01');
                                     }
@@ -3209,7 +3292,7 @@ export default function DataEntryTerminal() {
                                 <span className="truncate text-body-medium text-status-yellow-text">
                                     Record Actions
                                 </span>
-                                {hasExistingEntry && entryMode === 'monthly' && (user?.role === 'admin' || isBackdoor) && (
+                                {hasExistingEntry && entryMode === 'monthly' && items.some((it: any) => it._entryMode === 'monthly') && (user?.role === 'admin' || isBackdoor) && (
                                     <BuiButton
                                         variant="amber"
                                         size="xs"
@@ -3395,6 +3478,7 @@ export default function DataEntryTerminal() {
                                 { id: 'Sold', label: 'Sold' },
                                 { id: 'Sanctioned', label: 'Sanctioned' },
                                 { id: 'Disbursed', label: 'Disbursed' },
+                                { id: 'Issued', label: 'Issued' },
                                 { id: 'Customer Reject', label: 'Cust Reject' },
                                 { id: 'Rejected', label: 'Bank Rejected' },
                             ]
@@ -3402,12 +3486,7 @@ export default function DataEntryTerminal() {
                                     const count =
                                         tab.id === 'ALL'
                                             ? categoryScopedItems.length
-                                            : categoryScopedItems.filter((i) => {
-                                                  const fs = (i.fileStatus || '') as string;
-                                                  if (tab.id === 'Disbursed') return fs === 'Disbursed' || fs === 'Issued' || fs === 'POLICY ISSUED';
-                                                  if (tab.id === 'Sold') return fs === 'Sold' || (i.category === 'Forex' && (fs === 'Disbursed' || fs === 'Sold'));
-                                                  return fs === tab.id;
-                                              }).length;
+                                            : categoryScopedItems.filter((i) => matchesStatusFilter(i, tab.id)).length;
                                     return { ...tab, count };
                                 })
                                 .filter((tab) => tab.id === 'ALL' || tab.count > 0 || statusFilter === tab.id);
@@ -3553,7 +3632,15 @@ export default function DataEntryTerminal() {
                                             <div className="pointer-events-none absolute inset-0 z-0 flex flex-col items-center justify-center gap-1.5 p-12 text-center" style={{ top: '44px' }}>
                                                 {items.length === 0 ? (
                                                     <span className="text-body-medium text-text-tertiary">
-                                                        No records found for {dateSelectionType === 'range' ? `${startDateStr} to ${endDateStr}` : dateStr}
+                                                        No records found for{' '}
+                                                        {entryMode === 'monthly'
+                                                            ? new Date(`${monthStart}T00:00:00`).toLocaleDateString('en-GB', {
+                                                                  month: 'long',
+                                                                  year: 'numeric',
+                                                              })
+                                                            : dateSelectionType === 'range'
+                                                              ? `${startDateStr} to ${endDateStr}`
+                                                              : dateStr}
                                                     </span>
                                                 ) : (
                                                     <>
@@ -3604,7 +3691,7 @@ export default function DataEntryTerminal() {
                                                         <CustomerAvatar name={item.customerName} colorIndex={pageRowIndex} />
                                                         <div className="min-w-0 flex-1">
                                                             {(() => {
-                                                                const effectiveRowDate = (item as any)._entryDate || item.date || (dateSelectionType === 'range' ? endDateStr : dateStr);
+                                                                const effectiveRowDate = (item as any)._entryDate || item.date || defaultRowDate;
                                                                 const isCustomerDropdownActive = entryMode === 'daily'
                                                                     ? effectiveRowDate >= '2026-11-16'
                                                                     : dateStr >= '2026-11';
@@ -3816,7 +3903,7 @@ export default function DataEntryTerminal() {
                                                         disabled={isFieldDisabled}
                                                         allowClear={false}
                                                         placeholder="Login date"
-                                                        value={item.date || (dateSelectionType === 'range' ? endDateStr : dateStr)}
+                                                        value={item.date || defaultRowDate}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'date', val)}
                                                     />
                                                 </TableCell>
@@ -4075,7 +4162,7 @@ export default function DataEntryTerminal() {
                                                         disabled={isFieldDisabled || isForex}
                                                         allowClear
                                                         placeholder="Disbursed dt"
-                                                        value={isForex ? (item.date || (dateSelectionType === 'range' ? endDateStr : dateStr)) : (item.disbursedDate || '')}
+                                                        value={isForex ? (item.date || defaultRowDate) : (item.disbursedDate || '')}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'disbursedDate', val)}
                                                     />
                                                 </TableCell>
@@ -4296,7 +4383,7 @@ export default function DataEntryTerminal() {
                                                                     onClick={() => {
                                                                         handleUpdateItem(originalIndex, 'fileStatus', 'Sold');
                                                                         handleUpdateItem(originalIndex, 'disbursedAmount', Number(item.amount) || 0);
-                                                                        handleUpdateItem(originalIndex, 'disbursedDate', item.date || (dateSelectionType === 'range' ? endDateStr : dateStr));
+                                                                        handleUpdateItem(originalIndex, 'disbursedDate', item.date || defaultRowDate);
                                                                         handleUpdateItem(originalIndex, '_isSessionEditing', true);
                                                                     }}
                                                                     className="h-6 rounded-md px-2"
@@ -4317,7 +4404,7 @@ export default function DataEntryTerminal() {
                                                                             handleUpdateItem(originalIndex, 'disbursedAmount', item.amount);
                                                                         }
                                                                         if (!item.disbursedDate) {
-                                                                            handleUpdateItem(originalIndex, 'disbursedDate', item.date || (dateSelectionType === 'range' ? endDateStr : dateStr));
+                                                                            handleUpdateItem(originalIndex, 'disbursedDate', item.date || defaultRowDate);
                                                                         }
                                                                         handleUpdateItem(originalIndex, '_isSessionEditing', true);
                                                                     }}

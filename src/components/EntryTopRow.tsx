@@ -280,14 +280,16 @@ export function EntryTopRow({
             const isAch = !entry.recordType || entry.recordType === 'achievement';
             if (!isAch) return;
 
-            if (mode && entry.mode !== mode) return;
+            // In Month mode, aggregate all entries (daily + legacy monthly) across the full selected month/YTD.
+            if (mode && mode !== 'monthly' && entry.mode !== mode) return;
 
+            const isFullMonthScope = mode === 'monthly';
             const includeEntry =
                 timeContext === 'MTD'
-                    ? entry.entryDate.startsWith(selectedMonth) && (!dateStr || entry.entryDate <= dateStr)
+                    ? entry.entryDate.startsWith(selectedMonth) && (isFullMonthScope || !dateStr || entry.entryDate <= dateStr)
                     : entry.entryDate.substring(0, 7).startsWith(selectedYear) &&
                       entry.entryDate.substring(0, 7) <= selectedMonth &&
-                      (!dateStr || entry.entryDate <= dateStr);
+                      (isFullMonthScope || !dateStr || entry.entryDate <= dateStr);
 
             if (!includeEntry) return;
 
