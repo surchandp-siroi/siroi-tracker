@@ -1365,6 +1365,7 @@ export default function DataEntryTerminal() {
                                     _entryId: achievementData.id,
                                     _entryDate: achievementData.entryDate,
                                     _entryMode: achievementData.mode || 'daily',
+                                    _entryCreatedAt: achievementData.createdAt || null,
                                 });
                                 const isLegacyMissingBank =
                                     (norm.category === 'Loan' || (!norm.category && norm.product)) &&
@@ -1430,6 +1431,7 @@ export default function DataEntryTerminal() {
                                     _entryId: entry.id,
                                     _entryDate: entry.entryDate,
                                     _entryMode: entry.mode || 'daily',
+                                    _entryCreatedAt: entry.createdAt || null,
                                 });
                                 const isLegacyMissingBank =
                                     (normAgg.category === 'Loan' || (!normAgg.category && normAgg.product)) &&
@@ -1973,7 +1975,7 @@ export default function DataEntryTerminal() {
         fetchCache.current = {};
 
         const stripMeta = (it: any) => {
-            const { _entryId, _entryDate, _entryMode, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it;
+            const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it;
             return rest;
         };
 
@@ -2130,7 +2132,18 @@ export default function DataEntryTerminal() {
             return;
         }
 
-        if (isRepaymentBankOnlyBackfill) {
+        const hasRepaymentBankBackfillEdits = items.some((it) => Boolean((it as any)._isRepaymentBankBackfillEditing));
+        const isPureRepaymentBankBackfillSave =
+            isRepaymentBankOnlyBackfill ||
+            (hasExistingEntry &&
+                hasRepaymentBankBackfillEdits &&
+                items.every(
+                    (it) =>
+                        !Boolean((it as any)._isSessionEditing) ||
+                        Boolean((it as any)._isRepaymentBankBackfillEditing)
+                ));
+
+        if (isPureRepaymentBankBackfillSave) {
             const editedRows = items
                 .map((item, idx) => ({ item, idx }))
                 .filter(({ item }) => Boolean((item as any)._isRepaymentBankBackfillEditing));
@@ -2161,6 +2174,13 @@ export default function DataEntryTerminal() {
         } else {
             for (let i = 0; i < items.length; i++) {
                 const item = items[i];
+                // Never block saving an edited/new row because a separate untouched legacy row from DB lacks a newer mandatory field
+                const isUntouchedExistingRow =
+                    Boolean((item as any)._entryId) &&
+                    !Boolean((item as any)._isSessionEditing) &&
+                    !Boolean((item as any)._isRepaymentBankBackfillEditing);
+                if (isUntouchedExistingRow) continue;
+
                 if (!item.customerName || !item.customerName.trim()) {
                     setError(`Row ${i + 1} is missing Customer Name. Please fill it before logging.`);
                     scrollToRowAndField(i, 'customerName');
@@ -2198,7 +2218,7 @@ export default function DataEntryTerminal() {
                     return;
                 }
                 if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && isLoan) {
-                    if (!item.emiDate || !item.emiDate.trim()) {
+                    if (!Boolean((item as any)._isRepaymentBankBackfillEditing) && (!item.emiDate || !item.emiDate.trim())) {
                         setError(`Row ${i + 1} (${item.customerName || 'Customer'}) is Disbursed. EMI Date is mandatory for disbursed loans.`);
                         scrollToRowAndField(i, 'emiDate');
                         return;
@@ -2231,7 +2251,7 @@ export default function DataEntryTerminal() {
                     mode: entryMode,
                     recordType: 'achievement',
                     items: items.map(it => {
-                        const { _entryId, _entryDate, _entryMode, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it as any;
+                        const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it as any;
                         return rest;
                     }),
                     totalAmount,
@@ -2330,13 +2350,22 @@ export default function DataEntryTerminal() {
                 });
 
                 const stripItemMeta = (it: any) => {
-                    const { _entryId, _entryDate, _entryMode, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it;
+                    const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _loadedMissingRepaymentBank, ...rest } = it;
                     return rest;
                 };
 
                 for (const [entryId, groupItems] of groupsByEntryId.entries()) {
                     const existingRow = byEntryId.get(entryId);
                     if (!existingRow) continue;
+                    // Dirty-only write: skip untouched dates in Month/Range mode to avoid unnecessary DB writes & preserve original metadata
+                    const hasDirtyItemInGroup = groupItems.some(
+                        (it: any) =>
+                            Boolean(it._isSessionEditing) ||
+                            Boolean(it._isRepaymentBankBackfillEditing) ||
+                            !Boolean(it._entryId)
+                    );
+                    if (!hasDirtyItemInGroup) continue;
+
                     const cleanGroupItems = groupItems.map(stripItemMeta);
                     const preservedHidden = isSharju
                         ? []
@@ -3793,6 +3822,12 @@ export default function DataEntryTerminal() {
                                         const hasEmiDate = Boolean(item.emiDate && item.emiDate.trim() !== '' && item.emiDate !== '-');
                                         const hasRepaymentBank = Boolean(item.repaymentBank && item.repaymentBank.trim() !== '' && item.repaymentBank !== '-');
 
+                                        const rowCreatedAt = (item as any)._entryCreatedAt || entryCreatedAt;
+                                        const rowDaysSinceCreation = rowCreatedAt
+                                            ? Math.floor((nowTimestamp - new Date(rowCreatedAt).getTime()) / (1000 * 60 * 60 * 24))
+                                            : 0;
+                                        const isRowPast60Days = Boolean((item as any)._entryId) && rowDaysSinceCreation > 60 && !isExecutiveOverride;
+
                                         const isLegacyMissingRepaymentBankRow = Boolean((item as any)._loadedMissingRepaymentBank);
                                         const isRepaymentBankBackfillRow =
                                             isRepaymentBankUnlockWindowActive &&
@@ -3814,6 +3849,7 @@ export default function DataEntryTerminal() {
                                         const isRowFrozen = isFullyCompletedDisbursement && !item._isSessionEditing && !isUnlockedForMissingConsultant;
                                         const isRepaymentBankOnlyRow =
                                             isRepaymentBankOnlyBackfill ||
+                                            isRowPast60Days ||
                                             (isLegacyMissingRepaymentBankRow &&
                                                 isRepaymentBankUnlockWindowActive &&
                                                 hasDisbursedAmount &&
