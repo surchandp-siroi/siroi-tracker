@@ -343,7 +343,7 @@ export function EntryTopRow({
 
                 {onOpenHelpChat && (
                     <BuiButton
-                        variant="secondary"
+                        variant="primary"
                         size="small"
                         leadingIcon={RiCustomerService2Line}
                         onClick={onOpenHelpChat}

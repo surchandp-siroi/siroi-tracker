@@ -3091,6 +3091,7 @@ export default function DataEntryTerminal() {
                                 : 'branch'
                         }
                         buttonSize="small"
+                        buttonVariant="primary"
                         userId={user?.id}
                         userEmail={user?.email}
                         userDisplayName={user?.displayName}

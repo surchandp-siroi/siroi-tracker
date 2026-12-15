@@ -68,6 +68,8 @@ export interface ProjectionNotificationCenterProps {
   branchId?: string | null;
   /** Trigger button size */
   buttonSize?: "small" | "medium";
+  /** Trigger button style — "primary" matches BoardUI primary CTA buttons */
+  buttonVariant?: "default" | "primary";
   /** Fires on branch side when an Admin approves a request so EntryPage can reload immediately */
   onProjectionApproved?: (request: ProjectionRequestRecord) => void;
 }
@@ -117,6 +119,7 @@ export function ProjectionNotificationCenter({
   userDisplayName,
   branchId,
   buttonSize = "medium",
+  buttonVariant = "default",
   onProjectionApproved,
 }: ProjectionNotificationCenterProps) {
   const prefersReducedMotion = useReducedMotion();
@@ -536,19 +539,37 @@ export function ProjectionNotificationCenter({
     <>
       {/* Exact BoardUI Bell Trigger with semantic unread counter badge */}
       <span className="group relative inline-flex">
-        <IconButton
-          ref={triggerRef}
-          icon={RiNotificationLine}
-          size={buttonSize}
-          aria-label={headerTitle}
-          aria-expanded={isOpen}
-          aria-haspopup="dialog"
-          onClick={() => {
-            const next = !isOpen;
-            setIsOpen(next);
-            if (next) void fetchRequests();
-          }}
-        />
+        {buttonVariant === "primary" ? (
+          <Button
+            ref={triggerRef}
+            variant="primary"
+            size={buttonSize}
+            iconOnly
+            leadingIcon={RiNotificationLine}
+            aria-label={headerTitle}
+            aria-expanded={isOpen}
+            aria-haspopup="dialog"
+            onClick={() => {
+              const next = !isOpen;
+              setIsOpen(next);
+              if (next) void fetchRequests();
+            }}
+          />
+        ) : (
+          <IconButton
+            ref={triggerRef}
+            icon={RiNotificationLine}
+            size={buttonSize}
+            aria-label={headerTitle}
+            aria-expanded={isOpen}
+            aria-haspopup="dialog"
+            onClick={() => {
+              const next = !isOpen;
+              setIsOpen(next);
+              if (next) void fetchRequests();
+            }}
+          />
+        )}
         {badgeCount > 0 && (
           <span
             className={cx(
