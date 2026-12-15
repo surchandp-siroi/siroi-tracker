@@ -133,6 +133,7 @@ export function ProjectionNotificationCenter({
 
   const onApprovedRef = useRef(onProjectionApproved);
   onApprovedRef.current = onProjectionApproved;
+  const fetchSeqRef = useRef(0);
 
   useDismissOnOutsidePress(isOpen, () => setIsOpen(false), [triggerRef, popoverRef]);
 
@@ -156,6 +157,12 @@ export function ProjectionNotificationCenter({
   );
 
   const fetchRequests = useCallback(async () => {
+    // In branch mode, wait until either branchId or userEmail is hydrated to avoid an unfiltered flash
+    if (mode === "branch" && !branchId && !cleanEmail) {
+      return;
+    }
+
+    const reqSeq = ++fetchSeqRef.current;
     setLoading(true);
     try {
       let q = supabase
@@ -164,11 +171,21 @@ export function ProjectionNotificationCenter({
         .order("created_at", { ascending: false })
         .limit(60);
 
-      if (mode === "branch" && branchId) {
-        q = q.eq("branch_id", branchId);
+      if (mode === "branch") {
+        const safeBranchId = (branchId || "").replace(/[,()]/g, "").trim();
+        const safeEmail = cleanEmail.replace(/[,()]/g, "").trim();
+
+        if (safeBranchId && safeEmail) {
+          q = q.or(`branch_id.eq.${safeBranchId},requested_by_email.ilike.${safeEmail}`);
+        } else if (safeBranchId) {
+          q = q.eq("branch_id", safeBranchId);
+        } else if (safeEmail) {
+          q = q.ilike("requested_by_email", safeEmail);
+        }
       }
 
       const { data, error } = await q;
+      if (reqSeq !== fetchSeqRef.current) return;
       if (error) {
         console.warn("[ProjectionNotificationCenter] Fetch error:", error.message);
         return;
@@ -176,9 +193,11 @@ export function ProjectionNotificationCenter({
       const list = ((data || []) as ProjectionRequestRecord[]).filter(matchesBranchScope);
       setRequests(list);
     } finally {
-      setLoading(false);
+      if (reqSeq === fetchSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [mode, branchId, matchesBranchScope]);
+  }, [mode, branchId, cleanEmail, matchesBranchScope]);
 
   useEffect(() => {
     void fetchRequests();
