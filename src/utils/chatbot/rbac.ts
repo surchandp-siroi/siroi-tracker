@@ -254,10 +254,18 @@ export function evaluateRbacForQuery(query: string, rbac: RbacProfile): RbacDeci
       (asksOtherBranchesExplicit || /\b(today|month|amount|figure|total|data)\b/i.test(lower))) ||
     /\bprojection\s+data\b/i.test(lower);
 
+  // Keep self-contained (no relative imports) so Node ESM evals, Vite/tsc, and Deno all load rbac.ts cleanly.
+  // Mirrors isCustomerNameEditQuery in ./customerNameEdit.ts so "edit wrong customer name" isn't treated as a customer list dump.
+  const isNameCorrectionIntent =
+    /\b((edit|change|correct|update|fix|modify|rectify|rename)\s+(the\s+|a\s+)?(wrong\s+|wring\s+|incorrect\s+|misspelled\s+|wrongly\s+entered\s+)?(customer|client|applicant|borrower)('?s)?\s+name|(edit|change|correct|update|fix|modify|rectify)\s+(the\s+)?name\s+of\s+(a\s+|the\s+)?(customer|client|applicant|borrower)|(customer|client|applicant|borrower)('?s)?\s+name\s+(is\s+|was\s+|got\s+|entered\s+)?(wrong|wring|incorrect|misspelled|mistake|typo|spelling|correction|edit|change|update|fix)|(wrong|wring|incorrect|misspelled|wrongly\s+(entered|typed|spelled))\s+(customer|client|applicant|borrower)('?s)?\s+name|name\s+of\s+(a\s+|the\s+)?(customer|client|applicant|borrower)\s+(which\s+is\s+|that\s+is\s+|is\s+|was\s+)?(wrong|wring|incorrect|misspelled)|(spelling\s+mistake|typo|wrong\s+spelling)\s+(in|for|of)\s+(the\s+)?(customer|client|applicant|borrower)('?s)?\s+name|rename\s+(a\s+|the\s+)?(customer|client|applicant|borrower))\b/i.test(
+      lower,
+    );
+
   const asksLiveCustomers =
-    (/\b(list|show|give|tell|who\s+are|names?\s+of)\b/i.test(lower) &&
+    !isNameCorrectionIntent &&
+    ((/\b(list|show|give|tell|who\s+are|names?\s+of)\b/i.test(lower) &&
       /\bcustomer/i.test(lower)) ||
-    /\bcustomer\s+names?\b/i.test(lower);
+      /\bcustomer\s+names?\b/i.test(lower));
 
   if (asksHiddenConsultants) {
     requestedDomains.push("hidden_consultants");

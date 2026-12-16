@@ -2,12 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  RiArrowRightLine,
   RiArrowUpLine,
   RiBookOpenLine,
   RiCheckboxCircleFill,
   RiCodeSSlashLine,
   RiCustomerService2Line,
   RiDeleteBin6Line,
+  RiEditLine,
   RiFlagLine,
   RiSendPlane2Line,
   RiShieldUserLine,
@@ -21,6 +23,10 @@ import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Drawer, DrawerHeader } from "@/components/base/drawer/drawer";
 import { InputBase, TextField } from "@/components/base/input/input";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { SpinnerGlyph } from "@/components/base/spinner/spinner";
 import { toast } from "@/components/base/toast/toast";
@@ -47,6 +53,22 @@ import {
   type MissedProjectionInputs,
   type MissedProjectionProduct,
 } from "@/utils/chatbot/missedProjection";
+import {
+  CUSTOMER_NAME_EDIT_CATEGORIES,
+  CUSTOMER_NAME_EDIT_SCOPES,
+  createEmptyCustomerNameEditInputs,
+  isCustomerNameEditQuery,
+  validateCustomerNameEditTicket,
+  type CustomerNameEditInputs,
+  type CustomerNameEditScope,
+} from "@/utils/chatbot/customerNameEdit";
+import {
+  buildFallbackDynamicForm,
+  createInitialDynamicFormValues,
+  resolveDynamicSupportForm,
+  validateDynamicSupportForm,
+  type DynamicFormSchema,
+} from "@/utils/chatbot/dynamicForms";
 import { cx } from "@/utils/cx";
 
 const PROJECTION_PRODUCT_DOT_CLASS: Record<MissedProjectionProduct, string> = {
@@ -82,9 +104,10 @@ const ADMIN_WHATSAPP_NUMBERS: Record<"sharju" | "surchand", string[]> = {
 
 const STARTER_PROMPTS = [
   "Why is my table locked today?",
-  "Disbursed loan won't save",
+  "Edit wrong customer name",
   "Missed 11 AM projection window",
-  "Report a bug or missing staff",
+  "Disbursed loan won't save",
+  "Staff or bank missing in dropdown",
 ];
 
 interface ChatEntry {
@@ -106,6 +129,7 @@ interface ChatEntry {
   feedbackFormOpen?: boolean;
   escalationOpen?: boolean;
   escalationTarget?: "admin" | "developer";
+  dynamicForm?: DynamicFormSchema | null;
   ticketSent?: {
     ticketId: string;
     recipientName: string;
@@ -146,6 +170,14 @@ export function DataEntryHelpChat({
   );
   const [lapseReason, setLapseReason] = useState("");
   const [missedProjShowErrors, setMissedProjShowErrors] = useState(false);
+  const [nameEditInputs, setNameEditInputs] = useState<CustomerNameEditInputs>(() =>
+    createEmptyCustomerNameEditInputs(
+      liveContext.entryDate || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
+    ),
+  );
+  const [nameEditShowErrors, setNameEditShowErrors] = useState(false);
+  const [dynamicValuesByMsg, setDynamicValuesByMsg] = useState<Record<string, Record<string, string>>>({});
+  const [dynamicShowErrorsForId, setDynamicShowErrorsForId] = useState<string | null>(null);
   const [sendingTicketForId, setSendingTicketForId] = useState<string | null>(null);
   const [feedbackNotes, setFeedbackNotes] = useState<Record<string, string>>({});
   const [submittingFeedbackId, setSubmittingFeedbackId] = useState<string | null>(null);
@@ -154,6 +186,13 @@ export function DataEntryHelpChat({
     setMissedProjInputs(createEmptyMissedProjectionInputs());
     setLapseReason("");
     setMissedProjShowErrors(false);
+  };
+
+  const resetNameEditForm = () => {
+    const defaultDate =
+      liveContext.entryDate || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    setNameEditInputs(createEmptyCustomerNameEditInputs(defaultDate));
+    setNameEditShowErrors(false);
   };
 
   // Authoritative branch State Head resolved strictly from branch mapping (branch IDs cannot alter it)
@@ -199,8 +238,11 @@ export function DataEntryHelpChat({
         liveContext,
       );
 
+      const defaultDate =
+        liveContext.entryDate || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const msgId = `a-${Date.now()}`;
       const botMsg: ChatEntry = {
-        id: `a-${Date.now()}`,
+        id: msgId,
         role: "assistant",
         text: reply.answer,
         questionText: text,
@@ -221,14 +263,32 @@ export function DataEntryHelpChat({
             : reply.route === "admin"
               ? "admin"
               : undefined,
+        dynamicForm: reply.dynamicForm ?? null,
       };
 
       if (reply.route === "admin" || reply.route === "developer") {
         if (isMissedProjectionMessage(botMsg, reply.suggestedSummary || text)) {
           setCustomNote("");
           resetMissedProjectionForm();
+        } else if (isCustomerNameEditMessage(botMsg, reply.suggestedSummary || text)) {
+          setCustomNote("");
+          resetNameEditForm();
         } else {
-          setCustomNote(reply.suggestedSummary || text);
+          const schema =
+            botMsg.dynamicForm ||
+            resolveDynamicSupportForm(text, {
+              defaultDate,
+              projectionStatus: liveContext.projectionStatus,
+            }) ||
+            buildFallbackDynamicForm(reply.route, defaultDate);
+          botMsg.dynamicForm = schema;
+          botMsg.escalationTarget = schema.route;
+          setDynamicValuesByMsg((prev) => ({
+            ...prev,
+            [msgId]: createInitialDynamicFormValues(schema, defaultDate),
+          }));
+          setDynamicShowErrorsForId(null);
+          setCustomNote("");
         }
       }
 
@@ -280,41 +340,44 @@ export function DataEntryHelpChat({
       `${msg.questionText || ""} ${msg.suggestedTitle || ""} ${msg.suggestedSummary || ""} ${noteText}`,
     );
 
-  const openEscalationOnMessage = (msgId: string, target: "admin" | "developer") => {
-    const targetMsg = messages.find((m) => m.id === msgId);
-    const lockedToAdmin = targetMsg ? isMissedProjectionMessage(targetMsg, customNote) : false;
-    const effectiveTarget: "admin" | "developer" = lockedToAdmin ? "admin" : target;
-
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId
-          ? {
-              ...m,
-              escalationOpen: true,
-              escalationTarget: effectiveTarget,
-            }
-          : m,
-      ),
+  const isCustomerNameEditMessage = (msg: ChatEntry, noteText = "") =>
+    !isMissedProjectionMessage(msg, noteText) &&
+    isCustomerNameEditQuery(
+      `${msg.questionText || ""} ${msg.suggestedTitle || ""} ${msg.suggestedSummary || ""} ${noteText}`,
     );
-    if (lockedToAdmin) {
-      setCustomNote("");
-      resetMissedProjectionForm();
-    } else if (targetMsg?.suggestedSummary) {
-      setCustomNote(targetMsg.suggestedSummary);
-    }
-  };
 
   const submitEscalation = async (msg: ChatEntry) => {
+    const defaultDate =
+      liveContext.entryDate || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const resolvedStaff = staffName.trim() || (staffOptions.length === 0 ? liveContext.userEmail : "");
     const rawNote = customNote.trim() || msg.suggestedSummary || msg.text;
     const isMissedProjection =
       isMissedProjectionMessage(msg, customNote) ||
       /projection|11\s*am|missed/i.test(`${msg.suggestedTitle || ""} ${customNote}`);
-    // Missed projections are handled strictly by Admin — never routed to Developer
-    const target: "admin" | "developer" = isMissedProjection ? "admin" : (msg.escalationTarget || "admin");
+    const isCustomerNameEdit = !isMissedProjection && isCustomerNameEditMessage(msg, customNote);
+    const activeDynamicSchema: DynamicFormSchema | null =
+      !isMissedProjection && !isCustomerNameEdit
+        ? msg.dynamicForm ||
+          resolveDynamicSupportForm(msg.questionText || msg.suggestedSummary || "", {
+            defaultDate,
+            projectionStatus: liveContext.projectionStatus,
+          }) ||
+          buildFallbackDynamicForm(msg.escalationTarget || "admin", defaultDate)
+        : null;
+
+    // Ownership is strictly decided by the assistant / dynamic schema — never manually overridden
+    const target: "admin" | "developer" =
+      isMissedProjection || isCustomerNameEdit
+        ? "admin"
+        : activeDynamicSchema
+          ? activeDynamicSchema.route
+          : msg.escalationTarget || "admin";
 
     let resolvedNote = rawNote;
     let projectionPayloadExtras: Record<string, unknown> = {};
+    let validatedNameEditPayload: ReturnType<typeof validateCustomerNameEditTicket>["payload"] | null =
+      null;
+    let validatedDynamicResult: ReturnType<typeof validateDynamicSupportForm> | null = null;
 
     if (isMissedProjection) {
       const validation = validateMissedProjectionTicket(missedProjInputs, lapseReason);
@@ -332,6 +395,46 @@ export function DataEntryHelpChat({
         projectionBreakdown: validation.breakdown,
         projectionTotal: validation.total,
         lapseReason: validation.lapseReason,
+      };
+    } else if (isCustomerNameEdit) {
+      const validation = validateCustomerNameEditTicket(nameEditInputs);
+      if (!validation.valid) {
+        setNameEditShowErrors(true);
+        toast.error(validation.errorTitle || "Required fields missing", {
+          id: "customer-name-edit-validation-error",
+          description: validation.errorMessage,
+        });
+        return;
+      }
+      setNameEditShowErrors(false);
+      resolvedNote = validation.formattedSummary;
+      validatedNameEditPayload = validation.payload;
+      projectionPayloadExtras = {
+        isCustomerNameEdit: true,
+        customerNameEdit: validation.payload,
+      };
+    } else if (activeDynamicSchema) {
+      const formVals =
+        dynamicValuesByMsg[msg.id] || createInitialDynamicFormValues(activeDynamicSchema, defaultDate);
+      const validation = validateDynamicSupportForm(activeDynamicSchema, formVals);
+      if (!validation.valid) {
+        setDynamicShowErrorsForId(msg.id);
+        toast.error(validation.errorTitle || "Required fields missing", {
+          id: "dynamic-support-validation-error",
+          description: validation.errorMessage,
+        });
+        return;
+      }
+      setDynamicShowErrorsForId(null);
+      resolvedNote = validation.formattedSummary;
+      validatedDynamicResult = validation;
+      projectionPayloadExtras = {
+        dynamicForm: {
+          formId: activeDynamicSchema.formId,
+          title: activeDynamicSchema.title,
+          fields: validation.structuredRows,
+          remarks: validation.remarks,
+        },
       };
     }
 
@@ -379,11 +482,13 @@ export function DataEntryHelpChat({
         file_url: "SUPPORT_TICKET",
       });
 
-      // Persist structured missed-projection request so Sharju & Surchand see it in their Admin Dashboard Notification Center
+      // Persist structured missed-projection OR customer name edit request so Sharju & Surchand see it in their Admin Notification Center
       if (isMissedProjection && projectionPayloadExtras.projectionBreakdown) {
         const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
         const { error: reqInsertErr } = await supabase.from("projection_requests").insert({
           ticket_id: ticketId,
+          request_type: "missed_projection",
+          request_payload: {},
           branch_id: resolvedStateHead.branchId,
           branch_name: resolvedStateHead.branchName,
           state_head_name: resolvedStateHead.stateHeadName,
@@ -403,6 +508,64 @@ export function DataEntryHelpChat({
         if (reqInsertErr) {
           console.warn("[DataEntryHelpChat] Failed to persist projection_requests row:", reqInsertErr.message);
         }
+      } else if (isCustomerNameEdit && validatedNameEditPayload) {
+        const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const editDate = validatedNameEditPayload.entryDate || liveContext.entryDate || todayIso;
+        const { error: reqInsertErr } = await supabase.from("projection_requests").insert({
+          ticket_id: ticketId,
+          request_type: "customer_name_edit",
+          request_payload: validatedNameEditPayload,
+          branch_id: resolvedStateHead.branchId,
+          branch_name: resolvedStateHead.branchName,
+          state_head_name: resolvedStateHead.stateHeadName,
+          entry_date: editDate,
+          date_label: editDate,
+          requested_by_name: raisedByLabel,
+          requested_by_email: liveContext.userEmail || "",
+          recipient_admin_email: recipient.email,
+          recipient_admin_name: recipient.name,
+          projection_breakdown: {},
+          total_amount: 0,
+          lapse_reason: validatedNameEditPayload.remarks,
+          status: "pending",
+          admin_read: false,
+          branch_read: false,
+        });
+        if (reqInsertErr) {
+          console.warn("[DataEntryHelpChat] Failed to persist customer_name_edit request:", reqInsertErr.message);
+        }
+      } else if (target === "admin" && activeDynamicSchema && validatedDynamicResult) {
+        const todayIso = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+        const reqDate =
+          validatedDynamicResult.cleanedValues.entryDate || liveContext.entryDate || todayIso;
+        const { error: reqInsertErr } = await supabase.from("projection_requests").insert({
+          ticket_id: ticketId,
+          request_type: "admin_request",
+          request_payload: {
+            formId: activeDynamicSchema.formId,
+            formTitle: activeDynamicSchema.title,
+            fields: validatedDynamicResult.structuredRows,
+            remarks: validatedDynamicResult.remarks,
+          },
+          branch_id: resolvedStateHead.branchId,
+          branch_name: resolvedStateHead.branchName,
+          state_head_name: resolvedStateHead.stateHeadName,
+          entry_date: reqDate,
+          date_label: reqDate,
+          requested_by_name: raisedByLabel,
+          requested_by_email: liveContext.userEmail || "",
+          recipient_admin_email: recipient.email,
+          recipient_admin_name: recipient.name,
+          projection_breakdown: {},
+          total_amount: 0,
+          lapse_reason: validatedDynamicResult.remarks || resolvedNote,
+          status: "pending",
+          admin_read: false,
+          branch_read: false,
+        });
+        if (reqInsertErr) {
+          console.warn("[DataEntryHelpChat] Failed to persist admin_request row:", reqInsertErr.message);
+        }
       }
 
       let delivered = false;
@@ -415,6 +578,7 @@ export function DataEntryHelpChat({
               ticketId,
               route: target,
               isMissedProjection,
+              isCustomerNameEdit,
               recipientEmail: recipient.email,
               recipientPhones: recipient.phones,
               recipientName: recipient.name,
@@ -423,8 +587,13 @@ export function DataEntryHelpChat({
               accountEmail: liveContext.userEmail,
               branchId: resolvedStateHead.branchId,
               branchName: resolvedStateHead.branchName,
-              dateLabel: liveContext.dateLabel,
-              title: msg.suggestedTitle || "Data Entry Support Request",
+              dateLabel:
+                validatedNameEditPayload?.entryDate ||
+                validatedDynamicResult?.cleanedValues.entryDate ||
+                liveContext.dateLabel,
+              title: isCustomerNameEdit
+                ? "Customer Name Correction Request"
+                : activeDynamicSchema?.title || msg.suggestedTitle || "Data Entry Support Request",
               summary: resolvedNote,
               diagnostics,
               ...projectionPayloadExtras,
@@ -434,10 +603,12 @@ export function DataEntryHelpChat({
         if (!error && data) {
           delivered = Boolean(data.delivered || data.whatsappDispatched || data.smsDispatched);
           if (isMissedProjection) {
-        resetMissedProjectionForm();
-      }
+            resetMissedProjectionForm();
+          } else if (isCustomerNameEdit) {
+            resetNameEditForm();
+          }
 
-      if (delivered) {
+          if (delivered) {
             channelsLabel = "Sent";
           }
         }
@@ -465,6 +636,8 @@ export function DataEntryHelpChat({
 
       if (isMissedProjection) {
         resetMissedProjectionForm();
+      } else if (isCustomerNameEdit) {
+        resetNameEditForm();
       }
 
       if (delivered) {
@@ -579,9 +752,7 @@ export function DataEntryHelpChat({
                       Hi! How can I help with {liveContext.branchName} today?
                     </p>
                     <p className="mt-1 text-caption-1-regular text-text-secondary leading-relaxed">
-                      Ask about locked rows, 11 AM projections, Disbursed loan rules, calendar dates, or report an issue—I&apos;ll tell you whether you can fix it right now or connect you with{" "}
-                      <span className="font-medium text-text-primary">Admin</span> or{" "}
-                      <span className="font-medium text-text-primary">Developer</span>.
+                      Describe what you need—locked rows, wrong customer names, 11 AM projections, Disbursed loans, missing dropdown items, or errors. I&apos;ll answer right away or prepare the exact form and route it to the right person.
                     </p>
                   </div>
 
@@ -604,37 +775,6 @@ export function DataEntryHelpChat({
                     </div>
                   </div>
                 </div>
-
-                {/* Direct Routing Quick Bar */}
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void sendMessage("I need Admin help (Sharju / Surchand)")}
-                    className="flex items-center gap-2 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2.5 text-start transition-colors hover:border-border-button-hover hover:bg-background-primary-hover cursor-pointer"
-                  >
-                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-status-yellow-background text-status-yellow-text">
-                      <RiShieldUserLine className="size-4" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-caption-1-semibold text-text-primary">Admin</p>
-                      <p className="truncate text-caption-2-regular text-text-tertiary">Unlocks &amp; overrides</p>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void sendMessage("I need to report a technical bug to Developer")}
-                    className="flex items-center gap-2 rounded-xl border border-border-button-default bg-background-primary-default px-3 py-2.5 text-start transition-colors hover:border-border-button-hover hover:bg-background-primary-hover cursor-pointer"
-                  >
-                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-status-rose-background text-status-rose-text">
-                      <RiCodeSSlashLine className="size-4" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-caption-1-semibold text-text-primary">Developer</p>
-                      <p className="truncate text-caption-2-regular text-text-tertiary">Bugs & missing items</p>
-                    </div>
-                  </button>
-                </div>
               </div>
             ) : (
               <>
@@ -643,25 +783,6 @@ export function DataEntryHelpChat({
                     {msg.role === "assistant" && (
                       <div className="flex items-center justify-between gap-2 px-1">
                         {routeChip(msg.route)}
-                        {msg.route === "self_service" && !msg.ticketSent && (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openEscalationOnMessage(msg.id, "admin")}
-                              className="text-caption-2-medium text-text-tertiary hover:text-text-primary cursor-pointer"
-                            >
-                              Connect Admin
-                            </button>
-                            <span className="text-text-tertiary" aria-hidden>·</span>
-                            <button
-                              type="button"
-                              onClick={() => openEscalationOnMessage(msg.id, "developer")}
-                              className="text-caption-2-medium text-text-tertiary hover:text-text-primary cursor-pointer"
-                            >
-                              Connect Dev
-                            </button>
-                          </div>
-                        )}
                       </div>
                     )}
 
@@ -784,62 +905,74 @@ export function DataEntryHelpChat({
                       </div>
                     )}
 
-                    {/* Inline Connect Card (Admin or Developer — auto-recommended by issue type) */}
+                    {/* Inline Dynamic Escalation Form Card (strictly auto-routed to Admin or Developer) */}
                     {msg.role === "assistant" && msg.escalationOpen && !msg.ticketSent && (() => {
+                      const defaultDate =
+                        liveContext.entryDate ||
+                        new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
                       const isMissedProjCard = isMissedProjectionMessage(msg, customNote);
+                      const isNameEditCard = !isMissedProjCard && isCustomerNameEditMessage(msg, customNote);
+                      const dynamicSchema: DynamicFormSchema | null =
+                        !isMissedProjCard && !isNameEditCard
+                          ? msg.dynamicForm ||
+                            resolveDynamicSupportForm(msg.questionText || msg.suggestedSummary || "", {
+                              defaultDate,
+                              projectionStatus: liveContext.projectionStatus,
+                            }) ||
+                            buildFallbackDynamicForm(msg.escalationTarget || "admin", defaultDate)
+                          : null;
+
+                      const effectiveCardRoute: "admin" | "developer" =
+                        isMissedProjCard || isNameEditCard
+                          ? "admin"
+                          : dynamicSchema?.route || msg.escalationTarget || "admin";
+
                       const missedCheck = isMissedProjCard
                         ? validateMissedProjectionTicket(missedProjInputs, lapseReason)
                         : null;
+                      const nameEditCheck = isNameEditCard
+                        ? validateCustomerNameEditTicket(nameEditInputs)
+                        : null;
+                      const dynamicValues = dynamicSchema
+                        ? dynamicValuesByMsg[msg.id] ||
+                          createInitialDynamicFormValues(dynamicSchema, defaultDate)
+                        : {};
+                      const dynamicCheck = dynamicSchema
+                        ? validateDynamicSupportForm(dynamicSchema, dynamicValues)
+                        : null;
+                      const showDynamicErrors = dynamicShowErrorsForId === msg.id;
                       const missingProductSet = new Set(missedCheck?.missingProducts ?? []);
+
+                      const cardHeaderTitle = isMissedProjCard
+                        ? "Missed 11 AM Projection"
+                        : isNameEditCard
+                          ? "Customer Name Correction"
+                          : dynamicSchema?.title ||
+                            (effectiveCardRoute === "developer" ? "Developer Support" : "Admin Request");
 
                       return (
                       <div className="flex flex-col gap-3 rounded-2xl border border-border-button-default bg-background-primary-default p-3.5 shadow-card">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-caption-1-semibold text-text-primary">
-                            {msg.escalationTarget === "developer" && !isMissedProjCard ? (
-                              <RiCodeSSlashLine className="size-4 text-status-rose-text" aria-hidden />
+                          <span className="inline-flex min-w-0 items-center gap-1.5 text-caption-1-semibold text-text-primary">
+                            {effectiveCardRoute === "developer" ? (
+                              <RiCodeSSlashLine className="size-4 shrink-0 text-status-rose-text" aria-hidden />
+                            ) : isNameEditCard ? (
+                              <RiEditLine className="size-4 shrink-0 text-status-yellow-text" aria-hidden />
                             ) : (
-                              <RiShieldUserLine className="size-4 text-status-yellow-text" aria-hidden />
+                              <RiShieldUserLine className="size-4 shrink-0 text-status-yellow-text" aria-hidden />
                             )}
-                            <span>
-                              {msg.escalationTarget === "developer" && !isMissedProjCard
-                                ? "Connect Developer"
-                                : "Connect Admin"}
-                            </span>
-                            {(msg.route === msg.escalationTarget || isMissedProjCard) && (
-                              <span className="rounded-full bg-status-lime-background px-1.5 py-0.5 text-caption-2-semibold text-status-lime-text">
-                                Recommended
-                              </span>
-                            )}
+                            <span className="truncate">{cardHeaderTitle}</span>
                           </span>
-                          {!isMissedProjCard && (
-                            <div className="inline-flex rounded-lg bg-background-secondary-default p-0.5">
-                              <button
-                                type="button"
-                                onClick={() => openEscalationOnMessage(msg.id, "admin")}
-                                className={cx(
-                                  "rounded-md px-2 py-0.5 text-caption-2-semibold transition-colors cursor-pointer",
-                                  msg.escalationTarget === "admin"
-                                    ? "bg-background-primary-default text-text-primary shadow-xs"
-                                    : "text-text-tertiary hover:text-text-primary",
-                                )}
-                              >
-                                Admin
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEscalationOnMessage(msg.id, "developer")}
-                                className={cx(
-                                  "rounded-md px-2 py-0.5 text-caption-2-semibold transition-colors cursor-pointer",
-                                  msg.escalationTarget === "developer"
-                                    ? "bg-background-primary-default text-text-primary shadow-xs"
-                                    : "text-text-tertiary hover:text-text-primary",
-                                )}
-                              >
-                                Developer
-                              </button>
-                            </div>
-                          )}
+                          <span
+                            className={cx(
+                              "shrink-0 rounded-full px-2 py-0.5 text-caption-2-semibold",
+                              effectiveCardRoute === "developer"
+                                ? "bg-status-rose-background text-status-rose-text"
+                                : "bg-status-yellow-background text-status-yellow-text",
+                            )}
+                          >
+                            {effectiveCardRoute === "developer" ? "Developer Only" : "Admin Only"}
+                          </span>
                         </div>
 
                         {/* Auto-attached Branch & State Head (read-only so branch IDs cannot omit/alter it) */}
@@ -877,8 +1010,8 @@ export function DataEntryHelpChat({
                           </div>
                         )}
 
-                        {/* Recipient Selector */}
-                        {msg.escalationTarget === "admin" || isMissedProjCard ? (
+                        {/* Recipient Selector (strictly bound to Assistant-assigned owner) */}
+                        {effectiveCardRoute === "admin" ? (
                           <div className="grid grid-cols-2 gap-2">
                             {EXPORT_APPROVERS.map((person) => {
                               const active = adminId === person.id;
@@ -1030,16 +1163,365 @@ export function DataEntryHelpChat({
                               </p>
                             )}
                           </div>
-                        ) : (
-                          /* Short Issue Note (non-missed-projection tickets) */
-                          <textarea
-                            rows={2}
-                            value={customNote}
-                            onChange={(e) => setCustomNote(e.target.value)}
-                            placeholder="Add customer name, date, or extra details..."
-                            className="w-full resize-none rounded-xl border border-border-button-default bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-focus-ring"
-                          />
-                        )}
+                        ) : isNameEditCard ? (
+                          <div className="flex flex-col gap-2.5">
+                            {/* Structured Customer Name Correction Fields */}
+                            <div className="flex flex-col gap-2.5 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+                              <div className="flex flex-col gap-1">
+                                <span className="text-caption-2-medium text-text-secondary">
+                                  Where should Admin update the name?
+                                </span>
+                                <SegmentedControl
+                                  aria-label="Where to update customer name"
+                                  selectedKeys={[nameEditInputs.recordScope]}
+                                  onSelectionChange={(keys) => {
+                                    const next = [...(keys as Set<string>)][0] as
+                                      | CustomerNameEditScope
+                                      | undefined;
+                                    if (next) {
+                                      setNameEditInputs((prev) => ({ ...prev, recordScope: next }));
+                                    }
+                                  }}
+                                  className="flex w-full"
+                                >
+                                  {CUSTOMER_NAME_EDIT_SCOPES.map((sc) => (
+                                    <SegmentedControlItem key={sc.id} id={sc.id} className="flex-1">
+                                      {sc.shortLabel}
+                                    </SegmentedControlItem>
+                                  ))}
+                                </SegmentedControl>
+                              </div>
+
+                              {/* Wrong Customer Name */}
+                              <div className="flex flex-col gap-1">
+                                <span className="text-caption-2-medium text-text-secondary">
+                                  Current (Wrong) Customer Name <span className="text-text-error-primary">*</span>
+                                </span>
+                                <TextField
+                                  size="small"
+                                  value={nameEditInputs.currentCustomerName}
+                                  onChange={(val) =>
+                                    setNameEditInputs((prev) => ({ ...prev, currentCustomerName: val }))
+                                  }
+                                  isDisabled={sendingTicketForId === msg.id}
+                                  isInvalid={
+                                    nameEditShowErrors &&
+                                    Boolean(nameEditCheck?.missingCurrentName || nameEditCheck?.namesIdentical)
+                                  }
+                                  aria-label="Current wrong customer name"
+                                  className="w-full"
+                                >
+                                  <InputBase
+                                    placeholder="Exact wrong name currently saved..."
+                                    fieldClassName={cx(
+                                      "bg-background-primary-default border",
+                                      nameEditShowErrors &&
+                                        (nameEditCheck?.missingCurrentName || nameEditCheck?.namesIdentical)
+                                        ? "border-border-error-default"
+                                        : "border-border-button-default",
+                                    )}
+                                    className="text-caption-1-medium text-text-primary"
+                                  />
+                                </TextField>
+                              </div>
+
+                              {/* Correct Customer Name */}
+                              <div className="flex flex-col gap-1">
+                                <span className="inline-flex items-center gap-1 text-caption-2-medium text-text-secondary">
+                                  <RiArrowRightLine className="size-3 text-accent-600" aria-hidden />
+                                  <span>Correct Customer Name</span>
+                                  <span className="text-text-error-primary">*</span>
+                                </span>
+                                <TextField
+                                  size="small"
+                                  value={nameEditInputs.correctCustomerName}
+                                  onChange={(val) =>
+                                    setNameEditInputs((prev) => ({ ...prev, correctCustomerName: val }))
+                                  }
+                                  isDisabled={sendingTicketForId === msg.id}
+                                  isInvalid={
+                                    nameEditShowErrors &&
+                                    Boolean(nameEditCheck?.missingCorrectName || nameEditCheck?.namesIdentical)
+                                  }
+                                  aria-label="Correct customer name"
+                                  className="w-full"
+                                >
+                                  <InputBase
+                                    placeholder="Exact corrected spelling (per KYC / PAN)..."
+                                    fieldClassName={cx(
+                                      "bg-background-primary-default border",
+                                      nameEditShowErrors &&
+                                        (nameEditCheck?.missingCorrectName || nameEditCheck?.namesIdentical)
+                                        ? "border-border-error-default"
+                                        : "border-border-button-default",
+                                    )}
+                                    className="text-caption-1-medium text-text-primary"
+                                  />
+                                </TextField>
+                              </div>
+
+                              {/* Entry Date + Category */}
+                              <div className="grid grid-cols-2 gap-2">
+                                <div className="flex flex-col gap-1">
+                                  <label
+                                    htmlFor={`name-edit-date-${msg.id}`}
+                                    className="text-caption-2-medium text-text-secondary"
+                                  >
+                                    Entry Date <span className="text-text-error-primary">*</span>
+                                  </label>
+                                  <input
+                                    id={`name-edit-date-${msg.id}`}
+                                    type="date"
+                                    value={nameEditInputs.entryDate}
+                                    disabled={sendingTicketForId === msg.id}
+                                    onChange={(e) =>
+                                      setNameEditInputs((prev) => ({ ...prev, entryDate: e.target.value }))
+                                    }
+                                    className={cx(
+                                      "h-9 w-full rounded-lg border bg-background-primary-default px-2.5 text-caption-1-medium text-text-primary outline-none focus:border-border-focus-ring",
+                                      nameEditShowErrors && nameEditCheck?.missingEntryDate
+                                        ? "border-border-error-default"
+                                        : "border-border-button-default",
+                                    )}
+                                  />
+                                </div>
+
+                                <div className="flex flex-col gap-1">
+                                  <span className="text-caption-2-medium text-text-secondary">
+                                    Category (Optional)
+                                  </span>
+                                  <Select
+                                    aria-label="Product category"
+                                    size="sm"
+                                    placeholder="Select..."
+                                    selectedKey={nameEditInputs.category || null}
+                                    onSelectionChange={(k) =>
+                                      setNameEditInputs((prev) => ({ ...prev, category: String(k) }))
+                                    }
+                                    className="w-full"
+                                    triggerClassName="h-9 w-full bg-background-primary-default"
+                                  >
+                                    {CUSTOMER_NAME_EDIT_CATEGORIES.map((cat) => (
+                                      <SelectItem key={cat} id={cat} textValue={cat}>
+                                        {cat}
+                                      </SelectItem>
+                                    ))}
+                                  </Select>
+                                </div>
+                              </div>
+
+                              {/* Optional Reference */}
+                              <div className="flex flex-col gap-1">
+                                <span className="text-caption-2-medium text-text-secondary">
+                                  Tracking # / Phone / PAN (Optional)
+                                </span>
+                                <TextField
+                                  size="small"
+                                  value={nameEditInputs.referenceInfo}
+                                  onChange={(val) =>
+                                    setNameEditInputs((prev) => ({ ...prev, referenceInfo: val }))
+                                  }
+                                  isDisabled={sendingTicketForId === msg.id}
+                                  aria-label="Tracking number, phone, or PAN reference"
+                                  className="w-full"
+                                >
+                                  <InputBase
+                                    placeholder="e.g. Tracking ID or last 4 digits of phone"
+                                    fieldClassName="bg-background-primary-default border border-border-button-default"
+                                    className="text-caption-1-regular text-text-primary"
+                                  />
+                                </TextField>
+                              </div>
+                            </div>
+
+                            {/* Mandatory Remarks */}
+                            <div className="flex flex-col gap-1">
+                              <label
+                                htmlFor={`name-edit-remarks-${msg.id}`}
+                                className="text-caption-1-semibold text-text-primary"
+                              >
+                                Remarks / Reason for Correction{" "}
+                                <span className="text-text-error-primary">*</span>
+                              </label>
+                              <textarea
+                                id={`name-edit-remarks-${msg.id}`}
+                                rows={2}
+                                required
+                                value={nameEditInputs.remarks}
+                                disabled={sendingTicketForId === msg.id}
+                                onChange={(e) =>
+                                  setNameEditInputs((prev) => ({ ...prev, remarks: e.target.value }))
+                                }
+                                placeholder="Explain why the name needs editing (e.g. typo during entry, KYC/PAN spelling mismatch)..."
+                                className={cx(
+                                  "w-full resize-none rounded-xl border bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-focus-ring",
+                                  nameEditShowErrors && nameEditCheck?.remarksInvalid
+                                    ? "border-border-error-default"
+                                    : "border-border-button-default",
+                                )}
+                              />
+                            </div>
+
+                            {nameEditShowErrors && nameEditCheck && !nameEditCheck.valid && (
+                              <p className="text-caption-2-medium text-text-error-primary" role="alert">
+                                {nameEditCheck.errorMessage}
+                              </p>
+                            )}
+                          </div>
+                        ) : dynamicSchema ? (
+                          /* Dynamically generated query-specific BoardUI form */
+                          <div className="flex flex-col gap-2.5">
+                            <div className="grid grid-cols-2 gap-2 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+                              {dynamicSchema.fields
+                                .filter((f) => f.type !== "textarea")
+                                .map((field) => {
+                                  const val = dynamicValues[field.id] ?? "";
+                                  const hasErr =
+                                    showDynamicErrors &&
+                                    Boolean(dynamicCheck?.invalidFieldErrors[field.id]);
+                                  const setVal = (nextVal: string) =>
+                                    setDynamicValuesByMsg((prev) => ({
+                                      ...prev,
+                                      [msg.id]: {
+                                        ...(prev[msg.id] ||
+                                          createInitialDynamicFormValues(dynamicSchema, defaultDate)),
+                                        [field.id]: nextVal,
+                                      },
+                                    }));
+
+                                  return (
+                                    <div
+                                      key={field.id}
+                                      className={cx(
+                                        "flex flex-col gap-1",
+                                        field.halfWidth ? "col-span-1" : "col-span-2",
+                                      )}
+                                    >
+                                      <label
+                                        htmlFor={`dyn-${msg.id}-${field.id}`}
+                                        className="text-caption-2-medium text-text-secondary"
+                                      >
+                                        {field.label}
+                                        {field.required && (
+                                          <span className="ms-0.5 text-text-error-primary">*</span>
+                                        )}
+                                      </label>
+
+                                      {field.type === "select" && field.options && field.options.length > 0 ? (
+                                        <Select
+                                          aria-label={field.label}
+                                          size="sm"
+                                          placeholder={field.placeholder || "Select..."}
+                                          selectedKey={val || null}
+                                          onSelectionChange={(k) => setVal(String(k))}
+                                          isDisabled={sendingTicketForId === msg.id}
+                                          className="w-full"
+                                          triggerClassName={cx(
+                                            "h-9 w-full bg-background-primary-default",
+                                            hasErr && "border-border-error-default",
+                                          )}
+                                        >
+                                          {field.options.map((opt) => (
+                                            <SelectItem key={opt.id} id={opt.id} textValue={opt.label}>
+                                              {opt.label}
+                                            </SelectItem>
+                                          ))}
+                                        </Select>
+                                      ) : field.type === "date" ? (
+                                        <input
+                                          id={`dyn-${msg.id}-${field.id}`}
+                                          type="date"
+                                          value={val}
+                                          disabled={sendingTicketForId === msg.id}
+                                          onChange={(e) => setVal(e.target.value)}
+                                          className={cx(
+                                            "h-9 w-full rounded-lg border bg-background-primary-default px-2.5 text-caption-1-medium text-text-primary outline-none focus:border-border-focus-ring",
+                                            hasErr
+                                              ? "border-border-error-default"
+                                              : "border-border-button-default",
+                                          )}
+                                        />
+                                      ) : (
+                                        <TextField
+                                          size="small"
+                                          value={val}
+                                          onChange={setVal}
+                                          isDisabled={sendingTicketForId === msg.id}
+                                          isInvalid={hasErr}
+                                          aria-label={field.label}
+                                          className="w-full"
+                                        >
+                                          <InputBase
+                                            inputMode={field.type === "number" ? "numeric" : "text"}
+                                            placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+                                            fieldClassName={cx(
+                                              "bg-background-primary-default border",
+                                              hasErr
+                                                ? "border-border-error-default"
+                                                : "border-border-button-default",
+                                            )}
+                                            className="text-caption-1-medium text-text-primary"
+                                          />
+                                        </TextField>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                            </div>
+
+                            {dynamicSchema.fields
+                              .filter((f) => f.type === "textarea")
+                              .map((field) => {
+                                const val = dynamicValues[field.id] ?? "";
+                                const hasErr =
+                                  showDynamicErrors &&
+                                  Boolean(dynamicCheck?.invalidFieldErrors[field.id]);
+                                return (
+                                  <div key={field.id} className="flex flex-col gap-1">
+                                    <label
+                                      htmlFor={`dyn-${msg.id}-${field.id}`}
+                                      className="text-caption-1-semibold text-text-primary"
+                                    >
+                                      {field.label}
+                                      {field.required && (
+                                        <span className="ms-0.5 text-text-error-primary">*</span>
+                                      )}
+                                    </label>
+                                    <textarea
+                                      id={`dyn-${msg.id}-${field.id}`}
+                                      rows={2}
+                                      required={field.required}
+                                      value={val}
+                                      disabled={sendingTicketForId === msg.id}
+                                      onChange={(e) =>
+                                        setDynamicValuesByMsg((prev) => ({
+                                          ...prev,
+                                          [msg.id]: {
+                                            ...(prev[msg.id] ||
+                                              createInitialDynamicFormValues(dynamicSchema, defaultDate)),
+                                            [field.id]: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                      placeholder={field.placeholder || "Add clear remarks..."}
+                                      className={cx(
+                                        "w-full resize-none rounded-xl border bg-background-secondary-default px-3 py-2 text-caption-1-regular text-text-primary placeholder:text-text-placeholder outline-none focus:border-border-focus-ring",
+                                        hasErr
+                                          ? "border-border-error-default"
+                                          : "border-border-button-default",
+                                      )}
+                                    />
+                                  </div>
+                                );
+                              })}
+
+                            {showDynamicErrors && dynamicCheck && !dynamicCheck.valid && (
+                              <p className="text-caption-2-medium text-text-error-primary" role="alert">
+                                {dynamicCheck.errorMessage}
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
 
                         <div className="flex items-center justify-end gap-2">
                           <Button
@@ -1068,10 +1550,10 @@ export function DataEntryHelpChat({
                                 <SpinnerGlyph size="sm" />
                                 <span>Sending...</span>
                               </span>
-                            ) : msg.escalationTarget === "developer" && !isMissedProjCard ? (
-                              "Connect Developer"
+                            ) : effectiveCardRoute === "developer" ? (
+                              "Send to Developer"
                             ) : (
-                              "Connect Admin"
+                              "Send to Admin"
                             )}
                           </Button>
                         </div>

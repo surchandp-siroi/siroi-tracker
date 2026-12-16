@@ -8,6 +8,17 @@ import {
   createEmptyMissedProjectionInputs,
   validateMissedProjectionTicket,
 } from "../src/utils/chatbot/missedProjection.ts";
+import {
+  createEmptyCustomerNameEditInputs,
+  isCustomerNameEditQuery,
+  validateCustomerNameEditTicket,
+} from "../src/utils/chatbot/customerNameEdit.ts";
+import {
+  createInitialDynamicFormValues,
+  resolveDynamicSupportForm,
+  sanitizeAiDynamicForm,
+  validateDynamicSupportForm,
+} from "../src/utils/chatbot/dynamicForms.ts";
 
 let passed = 0;
 let failed = 0;
@@ -277,6 +288,213 @@ test("Missed projection ticket enforces all 5 product figures, total > 0, and ma
   assert.equal(validRes.breakdown.Consultancy, 0);
   assert.ok(validRes.formattedSummary.includes("14,00,000"));
   assert.ok(validRes.formattedSummary.includes("Reason for Lapse:"));
+});
+
+// 9. Customer Name Correction Intent Detection, RBAC Safety & Mandatory Form Validation
+test("Customer name edit intent matches wrong-name phrasings (including typos) and avoids false positives", () => {
+  for (const q of [
+    "Can I edit name of customer which is wrong?",
+    "can she edit name of customer which is wring",
+    "Customer name is wrong on today's entry",
+    "I entered wrong customer name, how to change it?",
+    "There is a spelling mistake in customer name",
+    "Typo in customer name on disbursed loan",
+    "Please rename customer in data entry",
+    "Customer Name Correction Request",
+  ]) {
+    assert.equal(isCustomerNameEditQuery(q), true, `Expected name-edit intent match for: ${q}`);
+  }
+
+  for (const nonEdit of [
+    "Show Itanagar customer names",
+    "Customer missing from dropdown",
+    "Missing staff name in dropdown",
+    "Missed 11 AM projection window",
+    "Why is my table locked today?",
+  ]) {
+    assert.equal(isCustomerNameEditQuery(nonEdit), false, `Expected NO name-edit match for: ${nonEdit}`);
+  }
+
+  // RAG retrieves the customer name correction chunk cleanly
+  const hits = retrieveTopV2Chunks("Can I edit wrong customer name with remarks?", "branch_mis", 3);
+  assert.equal(hits[0].chunk.chunkKey, "v2_s06_customer_name_correction");
+
+  // RBAC does NOT treat a wrong-customer-name edit question as a confidential customer list dump,
+  // while still blocking cross-branch requests
+  const mis = resolveUserRbac("mis.ghy@siroiforex.com");
+  const ownBranchCheck = evaluateRbacForQuery("Can I edit name of customer which is wring?", mis);
+  assert.equal(ownBranchCheck.allowed, true);
+  assert.equal(ownBranchCheck.isConfidentialDataQuery, false);
+
+  const crossBranchCheck = evaluateRbacForQuery("Edit wrong customer name in Manipur branch", mis);
+  assert.equal(crossBranchCheck.allowed, false);
+});
+
+test("Customer name edit ticket enforces Wrong Name, different Correct Name, Entry Date, and mandatory Remarks", () => {
+  const emptyRes = validateCustomerNameEditTicket(createEmptyCustomerNameEditInputs(""));
+  assert.equal(emptyRes.valid, false);
+  assert.equal(emptyRes.errorCode, "missing_current_name");
+
+  const missingCorrect = validateCustomerNameEditTicket({
+    recordScope: "both",
+    currentCustomerName: "Rajsh Kumar",
+    correctCustomerName: "",
+    entryDate: "2026-12-15",
+    category: "Loan",
+    referenceInfo: "",
+    remarks: "Typo during entry",
+  });
+  assert.equal(missingCorrect.valid, false);
+  assert.equal(missingCorrect.errorCode, "missing_correct_name");
+
+  const identicalNames = validateCustomerNameEditTicket({
+    recordScope: "data_entry",
+    currentCustomerName: "Rajesh  Kumar",
+    correctCustomerName: "rajesh kumar",
+    entryDate: "2026-12-15",
+    category: "Loan",
+    referenceInfo: "",
+    remarks: "Typo during entry",
+  });
+  assert.equal(identicalNames.valid, false);
+  assert.equal(identicalNames.errorCode, "names_identical");
+
+  const missingDate = validateCustomerNameEditTicket({
+    recordScope: "both",
+    currentCustomerName: "Rajsh Kumar",
+    correctCustomerName: "Rajesh Kumar",
+    entryDate: "",
+    category: "Loan",
+    referenceInfo: "",
+    remarks: "Typo during entry",
+  });
+  assert.equal(missingDate.valid, false);
+  assert.equal(missingDate.errorCode, "missing_entry_date");
+
+  const missingRemarks = validateCustomerNameEditTicket({
+    recordScope: "both",
+    currentCustomerName: "Rajsh Kumar",
+    correctCustomerName: "Rajesh Kumar",
+    entryDate: "2026-12-15",
+    category: "Loan",
+    referenceInfo: "",
+    remarks: "ok",
+  });
+  assert.equal(missingRemarks.valid, false);
+  assert.equal(missingRemarks.errorCode, "missing_remarks");
+
+  const valid = validateCustomerNameEditTicket({
+    recordScope: "both",
+    currentCustomerName: "Rajsh Kumar",
+    correctCustomerName: "Rajesh Kumar Sharma",
+    entryDate: "2026-12-15",
+    category: "Loan",
+    referenceInfo: "TRK-4421",
+    remarks: "Spelling mistake during entry — PAN card confirms Rajesh Kumar Sharma",
+  });
+  assert.equal(valid.valid, true);
+  assert.equal(valid.payload.recordScopeLabel, "Both Places");
+  assert.ok(valid.formattedSummary.includes("Wrong Name: Rajsh Kumar"));
+  assert.ok(valid.formattedSummary.includes("Correct Name: Rajesh Kumar Sharma"));
+  assert.ok(valid.formattedSummary.includes("Remarks:"));
+});
+
+// 10. Dynamic Support Forms & Strict Admin vs Developer Ownership
+test("Dynamic form router directs operational queries strictly to Admin and technical queries strictly to Developer", () => {
+  const dupForm = resolveDynamicSupportForm("I entered a duplicate loan row by mistake, please delete it", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(dupForm);
+  assert.equal(dupForm.route, "admin");
+  assert.equal(dupForm.formId, "delete_duplicate_entry");
+
+  const frozenForm = resolveDynamicSupportForm("Need to edit disbursed amount on a frozen row", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(frozenForm);
+  assert.equal(frozenForm.route, "admin");
+  assert.equal(frozenForm.formId, "frozen_row_edit");
+
+  const targetForm = resolveDynamicSupportForm("Our branch monthly target looks wrong, need target correction", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(targetForm);
+  assert.equal(targetForm.route, "admin");
+  assert.equal(targetForm.formId, "target_or_approval");
+
+  const missingStaffForm = resolveDynamicSupportForm("New staff name is not showing in dropdown, please add staff", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(missingStaffForm);
+  assert.equal(missingStaffForm.route, "developer");
+  assert.equal(missingStaffForm.formId, "missing_dropdown_option");
+
+  const otpForm = resolveDynamicSupportForm("OTP not received when trying to sign in", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(otpForm);
+  assert.equal(otpForm.route, "developer");
+  assert.equal(otpForm.formId, "login_otp_issue");
+
+  const bugForm = resolveDynamicSupportForm("The page crashed with a blank screen and 500 error", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(bugForm);
+  assert.equal(bugForm.route, "developer");
+  assert.equal(bugForm.formId, "technical_bug");
+});
+
+test("Dynamic form validation enforces required fields, non-identical values, and mandatory remarks (and sanitizes AI schemas)", () => {
+  const frozenForm = resolveDynamicSupportForm("Wrong disbursed amount on frozen loan row", {
+    defaultDate: "2026-12-15",
+  });
+  assert.ok(frozenForm);
+
+  const emptyVals = createInitialDynamicFormValues(frozenForm, "2026-12-15");
+  const invalidEmpty = validateDynamicSupportForm(frozenForm, emptyVals);
+  assert.equal(invalidEmpty.valid, false);
+  assert.ok(invalidEmpty.missingFieldIds.includes("customerName"));
+  assert.ok(invalidEmpty.missingFieldIds.includes("remarks"));
+
+  const sameVals = validateDynamicSupportForm(frozenForm, {
+    customerName: "Anil Das",
+    entryDate: "2026-12-15",
+    category: "Loan",
+    fieldToChange: "Disbursed Amount",
+    currentValue: "5,00,000",
+    correctValue: "5,00,000",
+    remarks: "Sanction letter confirms revised figure",
+  });
+  assert.equal(sameVals.valid, false);
+  assert.ok(sameVals.missingFieldIds.includes("correctValue"));
+
+  const okVals = validateDynamicSupportForm(frozenForm, {
+    customerName: "Anil Das",
+    entryDate: "2026-12-15",
+    category: "Loan",
+    fieldToChange: "Disbursed Amount",
+    currentValue: "5,00,000",
+    correctValue: "5,50,000",
+    remarks: "Sanction letter confirms revised disbursed amount of 5.5L",
+  });
+  assert.equal(okVals.valid, true);
+  assert.ok(okVals.formattedSummary.includes("Anil Das"));
+  assert.ok(okVals.formattedSummary.includes("Remarks:"));
+
+  // AI-generated dynamic form always guarantees a mandatory remarks field
+  const aiSchema = sanitizeAiDynamicForm(
+    {
+      formId: "custom_audit_fix",
+      title: "Branch Transfer Request",
+      route: "admin",
+      fields: [{ id: "customerName", label: "Customer Name", type: "text", required: true }],
+    },
+    "admin",
+    "2026-12-15",
+  );
+  assert.ok(aiSchema);
+  assert.equal(aiSchema.route, "admin");
+  assert.ok(aiSchema.fields.some((f) => f.id === "remarks" && f.required === true));
 });
 
 console.log(`\n=== Eval Summary: ${passed} passed, ${failed} failed ===\n`);

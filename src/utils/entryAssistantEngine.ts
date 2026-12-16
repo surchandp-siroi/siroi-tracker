@@ -13,6 +13,13 @@ import {
 } from "@/utils/chatbot/guardrails";
 import { ChatbotSemanticCache } from "@/utils/chatbot/semanticCache";
 import { selectFreeModelChain } from "@/utils/chatbot/modelRouter";
+import { isCustomerNameEditQuery } from "@/utils/chatbot/customerNameEdit";
+import {
+  buildFallbackDynamicForm,
+  resolveDynamicSupportForm,
+  sanitizeAiDynamicForm,
+  type DynamicFormSchema,
+} from "@/utils/chatbot/dynamicForms";
 
 export type AssistantRoute = "self_service" | "admin" | "developer";
 
@@ -49,6 +56,7 @@ export interface AssistantReply {
   guardrailTriggered: boolean;
   piiRedactions: number;
   modelRouted: string;
+  dynamicForm?: DynamicFormSchema | null;
 }
 
 export interface LocalTraceRecord {
@@ -87,7 +95,7 @@ function detectEscalationRoute(
   query: string,
   topChunkKey: string,
   ctx: EntryLiveContext,
-): { route: AssistantRoute; routeReason: string; title: string } {
+): { route: AssistantRoute; routeReason: string; title: string; dynamicForm: DynamicFormSchema | null } {
   const lower = query.toLowerCase();
 
   // Missed projections are ALWAYS resolved strictly at Admin's end — never routed to Developer
@@ -102,31 +110,34 @@ function detectEscalationRoute(
       route: "admin",
       routeReason: "Missed projection request — handled strictly by Admin (Sharju / Surchand) with the branch State Head name attached automatically.",
       title: "Missed Daily Projection Request",
+      dynamicForm: null,
     };
   }
 
-  const isDevIssue =
-    /\b(bug|crash|blank|otp|login\s+fail|network\s+error|database\s+error|glitch|broken|missing\s+staff|missing\s+manager|staff\s+not\s+showing|missing\s+bank|add\s+bank|developer|it\s+support|tomas)\b/i.test(
-      lower,
-    );
-  if (isDevIssue) {
-    return {
-      route: "developer",
-      routeReason: "Technical defect, login/OTP issue, or missing dropdown option requires Developer.",
-      title: "Developer Support Request",
-    };
-  }
-
-  const isAdminIssue =
-    /\b(override|reopen|unlock\s+(row|entry|frozen)|frozen\s+row|wrong\s+target|change\s+target|monthly\s+target|duplicate|admin|sharju|surchand|consultant\s+payout|hidden\s+consultant)\b/i.test(
-      lower,
-    );
-
-  if (isAdminIssue) {
+  // Wrong customer name edits are operational corrections handled strictly by Admin — never Developer
+  if (isCustomerNameEditQuery(lower)) {
     return {
       route: "admin",
-      routeReason: "Operational override, row unlock, target, or leadership query requires Admin (Sharju / Surchand).",
-      title: "Admin Operational Request",
+      routeReason:
+        "Customer name corrections are operational updates handled strictly by Admin (Sharju / Surchand) — not a Developer task.",
+      title: "Customer Name Correction Request",
+      dynamicForm: null,
+    };
+  }
+
+  // Dynamic query-specific form matcher (strictly separates Admin operational requests vs Developer technical requests)
+  const matchedDynamicForm = resolveDynamicSupportForm(query, {
+    defaultDate: ctx.entryDate || "",
+    projectionStatus: ctx.projectionStatus,
+    topChunkKey,
+  });
+
+  if (matchedDynamicForm) {
+    return {
+      route: matchedDynamicForm.route,
+      routeReason: matchedDynamicForm.routeReason,
+      title: matchedDynamicForm.title,
+      dynamicForm: matchedDynamicForm,
     };
   }
 
@@ -134,6 +145,7 @@ function detectEscalationRoute(
     route: "self_service",
     routeReason: "Grounded in Siroi Data Entry User Manual V2.",
     title: "Data Entry Assistance",
+    dynamicForm: null,
   };
 }
 
@@ -348,36 +360,49 @@ export function runDeterministicSiroiRag(
 
   // Build context-grounded Siroi response strictly from V2 chunks + authorized live diagnostics
   const parts: string[] = [];
+  const isNameEdit = isCustomerNameEditQuery(query);
 
-  if (options.liveConfidentialSummary) {
-    parts.push(options.liveConfidentialSummary);
-  }
-
-  if (ctx.missingRepaymentBankRows > 0 && /save|disburs|repayment|mandatory/i.test(query)) {
+  if (isNameEdit) {
     parts.push(
-      `Live check (${ctx.branchName}): ${ctx.missingRepaymentBankRows} Disbursed Loan row(s) on your screen are missing a Repayment Bank.`,
+      `Customer name corrections for ${ctx.branchName} are handled strictly by Admin (Sharju or Surchand) — not by Developer. Fill in the Customer Name Correction Request form below with the Wrong Customer Name, Correct Customer Name, Entry Date, and mandatory Remarks, then send it to Admin.`,
     );
-  }
-  if (ctx.missingEmiDateRows > 0 && /save|disburs|emi|mandatory/i.test(query)) {
+  } else if (escalation.dynamicForm) {
+    const ownerLabel =
+      escalation.dynamicForm.route === "admin" ? "Admin (Sharju or Surchand)" : "Developer";
     parts.push(
-      `Live check (${ctx.branchName}): ${ctx.missingEmiDateRows} Disbursed Loan row(s) on your screen are missing an EMI Date.`,
+      `${escalation.dynamicForm.subtitle} Fill in the exact details and mandatory remarks in the ${escalation.dynamicForm.title} form below to send it directly to ${ownerLabel}.`,
     );
-  }
-  if (/projection|locked|disabled|edit/i.test(query) && !options.liveConfidentialSummary) {
-    parts.push(
-      `Current ${ctx.branchName} status (${ctx.dateLabel}): Daily Projection is ${ctx.projectionStatus.toUpperCase()}${ctx.projectionAmount > 0 ? ` (${formatInr(ctx.projectionAmount)})` : ""}.`,
-    );
-  }
-
-  if (top && top.score >= 0.18) {
-    parts.push(top.chunk.content);
-    if (retrieved[1] && retrieved[1].score >= 0.35 && retrieved[1].chunk.sectionNumber !== top.chunk.sectionNumber) {
-      parts.push(retrieved[1].chunk.content);
+  } else {
+    if (options.liveConfidentialSummary) {
+      parts.push(options.liveConfidentialSummary);
     }
-  } else if (!options.liveConfidentialSummary) {
-    parts.push(
-      "I am the Siroi Support Assistant for the Siroi Data Entry Terminal (User Manual V2). Ask me about Daily Projections (06:00–11:00 AM), Disbursed Loan mandatory fields (EMI Date & Repayment Bank), calendar-only dates, Forex/Insurance auto-rules, or Confidential Exports—or send a request directly to Admin or Developer below.",
-    );
+
+    if (ctx.missingRepaymentBankRows > 0 && /save|disburs|repayment|mandatory/i.test(query)) {
+      parts.push(
+        `Live check (${ctx.branchName}): ${ctx.missingRepaymentBankRows} Disbursed Loan row(s) on your screen are missing a Repayment Bank.`,
+      );
+    }
+    if (ctx.missingEmiDateRows > 0 && /save|disburs|emi|mandatory/i.test(query)) {
+      parts.push(
+        `Live check (${ctx.branchName}): ${ctx.missingEmiDateRows} Disbursed Loan row(s) on your screen are missing an EMI Date.`,
+      );
+    }
+    if (/projection|locked|disabled|edit/i.test(query) && !options.liveConfidentialSummary) {
+      parts.push(
+        `Current ${ctx.branchName} status (${ctx.dateLabel}): Daily Projection is ${ctx.projectionStatus.toUpperCase()}${ctx.projectionAmount > 0 ? ` (${formatInr(ctx.projectionAmount)})` : ""}.`,
+      );
+    }
+
+    if (top && top.score >= 0.18) {
+      parts.push(top.chunk.content);
+      if (retrieved[1] && retrieved[1].score >= 0.35 && retrieved[1].chunk.sectionNumber !== top.chunk.sectionNumber) {
+        parts.push(retrieved[1].chunk.content);
+      }
+    } else if (!options.liveConfidentialSummary) {
+      parts.push(
+        "I am the Siroi Support Assistant for the Siroi Data Entry Terminal (User Manual V2). Ask me about Daily Projections (06:00–11:00 AM), Disbursed Loan mandatory fields (EMI Date & Repayment Bank), calendar-only dates, Forex/Insurance auto-rules, or Confidential Exports—or send a request directly to Admin or Developer below.",
+      );
+    }
   }
 
   // 6. Output Guardrail + PII Redaction
@@ -410,6 +435,7 @@ export function runDeterministicSiroiRag(
     guardrailTriggered: false,
     piiRedactions: sanitized.piiRedactions,
     modelRouted: routedModel,
+    dynamicForm: escalation.dynamicForm,
   };
 
   if (!options.bypassCache && !rbacDecision.isConfidentialDataQuery) {
@@ -479,21 +505,61 @@ export async function askEntryAssistant(
       });
 
       if (!error && data && typeof data.answer === "string" && data.answer.trim()) {
-        const outSanitized = sanitizeAssistantOutput(data.answer, {
+        const isNameEdit = isCustomerNameEditQuery(query);
+        const deterministicDynamic = resolveDynamicSupportForm(query, {
+          defaultDate: ctx.entryDate || "",
+          projectionStatus: ctx.projectionStatus,
+        });
+
+        const serverRoute: AssistantRoute =
+          data.route === "admin" || data.route === "super_admin"
+            ? "admin"
+            : data.route === "developer"
+              ? "developer"
+              : "self_service";
+
+        // Deterministic operational/technical ownership ALWAYS takes priority over model guesses
+        const finalRoute: AssistantRoute = isNameEdit
+          ? "admin"
+          : deterministicDynamic
+            ? deterministicDynamic.route
+            : serverRoute;
+
+        let finalDynamicForm: DynamicFormSchema | null = null;
+        if (!isNameEdit) {
+          if (deterministicDynamic) {
+            finalDynamicForm = deterministicDynamic;
+          } else if (finalRoute === "admin" || finalRoute === "developer") {
+            finalDynamicForm =
+              sanitizeAiDynamicForm(data.dynamicForm, finalRoute, ctx.entryDate || "") ||
+              buildFallbackDynamicForm(finalRoute, ctx.entryDate || "");
+          }
+        }
+
+        const answerToShow = isNameEdit
+          ? `Customer name corrections for ${ctx.branchName} are handled strictly by Admin (Sharju or Surchand) — not by Developer. Fill in the Customer Name Correction Request form below with the Wrong Customer Name, Correct Customer Name, Entry Date, and mandatory Remarks, then send it to Admin.`
+          : deterministicDynamic && serverRoute !== deterministicDynamic.route
+            ? `${deterministicDynamic.subtitle} Fill in the exact details and mandatory remarks in the ${deterministicDynamic.title} form below to send it directly to ${deterministicDynamic.route === "admin" ? "Admin (Sharju or Surchand)" : "Developer"}.`
+            : data.answer;
+
+        const outSanitized = sanitizeAssistantOutput(answerToShow, {
           isBranchMis: rbac.role === "branch_mis",
         });
 
         return {
           traceId: data.traceId || null,
           answer: outSanitized.sanitizedText,
-          route:
-            data.route === "admin" || data.route === "super_admin"
-              ? "admin"
-              : data.route === "developer"
-                ? "developer"
-                : "self_service",
-          routeReason: data.routeReason || "",
-          suggestedTitle: data.suggestedTitle || "Data Entry Support",
+          route: finalRoute,
+          routeReason: isNameEdit
+            ? "Customer name corrections are operational updates handled strictly by Admin (Sharju / Surchand) — not a Developer task."
+            : deterministicDynamic
+              ? deterministicDynamic.routeReason
+              : data.routeReason || "",
+          suggestedTitle: isNameEdit
+            ? "Customer Name Correction Request"
+            : deterministicDynamic
+              ? deterministicDynamic.title
+              : finalDynamicForm?.title || data.suggestedTitle || "Data Entry Support",
           suggestedSummary: data.suggestedSummary || query.trim(),
           followUps: Array.isArray(data.followUps) ? data.followUps.slice(0, 2) : [],
           sources: Array.isArray(data.sources) ? data.sources : [],
@@ -503,6 +569,7 @@ export async function askEntryAssistant(
           guardrailTriggered: false,
           piiRedactions: outSanitized.piiRedactions,
           modelRouted: "free-tier-edge",
+          dynamicForm: finalDynamicForm,
         };
       }
     } catch {

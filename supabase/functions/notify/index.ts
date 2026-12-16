@@ -489,6 +489,9 @@ serve(async (req) => {
         ticketId,
         route,
         isMissedProjection,
+        isCustomerNameEdit,
+        customerNameEdit,
+        dynamicForm,
         recipientEmail,
         recipientPhone,
         recipientPhones,
@@ -546,13 +549,77 @@ serve(async (req) => {
         .map((s) => s.trim())
         .filter(Boolean);
 
-      // Hard server-side rule: missed projection requests are ALWAYS resolved by Admin (Sharju / Surchand), NEVER Developer
+      // Hard server-side rule: missed projection AND wrong customer name edit requests are ALWAYS resolved by Admin (Sharju / Surchand), NEVER Developer
       const effectiveIsMissedProjection =
         Boolean(isMissedProjection) ||
         /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|closed|lapse)|11\s*am\s*(projection|window|cutoff))\b/i.test(
           `${title || ''} ${summary || ''}`,
         );
-      const effectiveRoute = effectiveIsMissedProjection ? 'admin' : route;
+      const effectiveIsCustomerNameEdit =
+        !effectiveIsMissedProjection &&
+        (Boolean(isCustomerNameEdit) ||
+          /\b(customer\s+name\s+correction|(edit|change|correct|update|fix|rename)\s+(the\s+|a\s+)?(wrong\s+|wring\s+)?(customer|client)('?s)?\s+name|(customer|client)('?s)?\s+name\s+(is\s+)?(wrong|wring|incorrect|misspelled))\b/i.test(
+            `${title || ''} ${summary || ''}`,
+          ));
+      const isAdminLockedTicket = effectiveIsMissedProjection || effectiveIsCustomerNameEdit;
+      const effectiveRoute = isAdminLockedTicket ? 'admin' : route;
+
+      let validatedNameEdit: {
+        recordScopeLabel: string;
+        currentCustomerName: string;
+        correctCustomerName: string;
+        entryDate: string;
+        category: string;
+        referenceInfo: string;
+        remarks: string;
+      } | null = null;
+
+      if (effectiveIsCustomerNameEdit) {
+        const rawEdit = customerNameEdit && typeof customerNameEdit === 'object' ? customerNameEdit : {};
+        const currentCustomerName = String(rawEdit.currentCustomerName || '').trim();
+        const correctCustomerName = String(rawEdit.correctCustomerName || '').trim();
+        const entryDate = String(rawEdit.entryDate || dateLabel || '').trim();
+        const category = String(rawEdit.category || '').trim();
+        const referenceInfo = String(rawEdit.referenceInfo || '').trim();
+        const remarks = String(rawEdit.remarks || '').trim();
+        const scopeMap: Record<string, string> = {
+          data_entry: 'Data Entry Terminal',
+          customer_portal: 'Customer Data Portal',
+          both: 'Both Places',
+        };
+        const recordScopeLabel =
+          String(rawEdit.recordScopeLabel || '').trim() ||
+          scopeMap[String(rawEdit.recordScope || '')] ||
+          'Both Places';
+
+        if (
+          currentCustomerName.length < 2 ||
+          correctCustomerName.length < 2 ||
+          currentCustomerName.toLowerCase() === correctCustomerName.toLowerCase() ||
+          remarks.length < 5
+        ) {
+          return new Response(
+            JSON.stringify({
+              error:
+                'Customer Name Correction requests require the current (wrong) customer name, a different correct customer name, and remarks (minimum 5 characters).',
+            }),
+            {
+              status: 400,
+              headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            },
+          );
+        }
+
+        validatedNameEdit = {
+          recordScopeLabel,
+          currentCustomerName,
+          correctCustomerName,
+          entryDate,
+          category,
+          referenceInfo,
+          remarks,
+        };
+      }
 
       // Hard server-side validation for missed projection tickets:
       // All 5 product projection figures + Reason for Lapse are strictly mandatory.
@@ -607,11 +674,11 @@ serve(async (req) => {
       }
       const lowerRecEmail = String(recipientEmail || '').toLowerCase();
       const effectiveRecipientEmail =
-        effectiveIsMissedProjection && !ADMIN_WA_MAP[lowerRecEmail]
+        isAdminLockedTicket && !ADMIN_WA_MAP[lowerRecEmail]
           ? 'sharjuthoudam@siroiforex.com'
           : recipientEmail;
       const effectiveRecipientName =
-        effectiveIsMissedProjection && !ADMIN_WA_MAP[lowerRecEmail]
+        isAdminLockedTicket && !ADMIN_WA_MAP[lowerRecEmail]
           ? 'Sharju Thoudam'
           : recipientName;
 
@@ -635,17 +702,45 @@ serve(async (req) => {
       });
       const teamLabel = effectiveRoute === 'developer' ? 'Developer' : 'Admin';
 
+      const structuredDynamicForm =
+        !effectiveIsMissedProjection &&
+        !effectiveIsCustomerNameEdit &&
+        dynamicForm &&
+        typeof dynamicForm === 'object'
+          ? {
+              title: String(dynamicForm.title || title || 'Support Request').trim(),
+              fields: Array.isArray(dynamicForm.fields)
+                ? dynamicForm.fields
+                    .filter((f: any) => f && f.label && f.value)
+                    .map((f: any) => ({
+                      label: String(f.label).trim(),
+                      value: String(f.value).trim(),
+                    }))
+                : [],
+              remarks: String(dynamicForm.remarks || '').trim(),
+            }
+          : null;
+
       // 1. Dispatch WhatsApp (same Meta Cloud API Business number as login OTPs)
       //    AND SMS via the exact login OTP Android SMS Gateway (+918822337819) so delivery works 24/7
       //    even when Meta's 24-hour WhatsApp customer-service window is closed.
       if (targetWhatsApps.length > 0) {
+        const dynamicFieldsWa = structuredDynamicForm
+          ? structuredDynamicForm.fields.map((f) => `*${f.label}:* ${f.value}`).join('\n')
+          : '';
         const waBody = effectiveIsMissedProjection
           ? `⚠️ *Siroi Missed Projection Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head / Branch Head:* ${authoritativeStateHead}\n*Date:* ${dateLabel || 'Today'}\n*Requested via:* ${staffName || authoritativeBranch + ' Terminal'}\n*Total Projection:* ₹${validatedTotal.toLocaleString('en-IN')}\n*Product Breakdown:*\n${REQUIRED_PROJECTION_PRODUCTS.map((p) => `• ${p}: ₹${(validatedBreakdown?.[p] ?? 0).toLocaleString('en-IN')}`).join('\n')}\n*Reason for Lapse:* ${validatedLapseReason}\n*Time (IST):* ${createdAtIst}`
-          : `📩 *Siroi ${teamLabel} Support Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head:* ${authoritativeStateHead}\n*Raised By:* ${staffName || 'Branch Staff'}\n*Subject:* ${title || 'Data Entry Request'}\n*Message:* ${summary || ''}\n*Time (IST):* ${createdAtIst}`;
+          : effectiveIsCustomerNameEdit && validatedNameEdit
+            ? `✏️ *Siroi Customer Name Correction Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head:* ${authoritativeStateHead}\n*Raised By:* ${staffName || 'Branch Staff'}\n*Where to Update:* ${validatedNameEdit.recordScopeLabel}\n*Wrong Name:* ${validatedNameEdit.currentCustomerName}\n*Correct Name:* ${validatedNameEdit.correctCustomerName}\n*Entry Date:* ${validatedNameEdit.entryDate || dateLabel || 'N/A'}${validatedNameEdit.category ? `\n*Category:* ${validatedNameEdit.category}` : ''}${validatedNameEdit.referenceInfo ? `\n*Reference:* ${validatedNameEdit.referenceInfo}` : ''}\n*Remarks:* ${validatedNameEdit.remarks}\n*Time (IST):* ${createdAtIst}`
+            : structuredDynamicForm
+              ? `📋 *Siroi ${teamLabel} · ${structuredDynamicForm.title} (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head:* ${authoritativeStateHead}\n*Raised By:* ${staffName || 'Branch Staff'}${dynamicFieldsWa ? `\n${dynamicFieldsWa}` : ''}${structuredDynamicForm.remarks ? `\n*Remarks:* ${structuredDynamicForm.remarks}` : ''}\n*Time (IST):* ${createdAtIst}`
+              : `📩 *Siroi ${teamLabel} Support Request (${ticketId || 'SUPPORT'})*\n\n*Branch:* ${authoritativeBranch}\n*State Head:* ${authoritativeStateHead}\n*Raised By:* ${staffName || 'Branch Staff'}\n*Subject:* ${title || 'Data Entry Request'}\n*Message:* ${summary || ''}\n*Time (IST):* ${createdAtIst}`;
 
         const smsBody = effectiveIsMissedProjection
           ? `Siroi Missed Projection (${ticketId || 'SUPPORT'}): ${authoritativeBranch} (${authoritativeStateHead}) | Total: Rs ${validatedTotal.toLocaleString('en-IN')} (${formattedProjectionLine}) | Lapse: ${validatedLapseReason}`.slice(0, 320)
-          : `Siroi ${teamLabel} Support (${ticketId || 'SUPPORT'}): ${authoritativeBranch} (State Head: ${authoritativeStateHead}) | By: ${staffName || 'Staff'} | ${String(summary || title || 'Data Entry Request').slice(0, 180)}`;
+          : effectiveIsCustomerNameEdit && validatedNameEdit
+            ? `Siroi Name Edit (${ticketId || 'SUPPORT'}): ${authoritativeBranch} | "${validatedNameEdit.currentCustomerName}" -> "${validatedNameEdit.correctCustomerName}" (${validatedNameEdit.entryDate || dateLabel || 'N/A'}) | Remarks: ${validatedNameEdit.remarks}`.slice(0, 320)
+            : `Siroi ${teamLabel} (${ticketId || 'SUPPORT'}): ${authoritativeBranch} (${authoritativeStateHead}) | By: ${staffName || 'Staff'} | ${String(summary || title || 'Data Entry Request').slice(0, 190)}`;
 
         // Exact Meta WhatsApp Business config matching textbee-sms (login OTP sender)
         let metaToken = Deno.env.get('WHATSAPP_CLOUD_API_TOKEN') || '';
@@ -841,7 +936,13 @@ serve(async (req) => {
             ? `<br><strong>Requested Projection Update (Total: ₹${validatedTotal.toLocaleString('en-IN')}):</strong><br>${REQUIRED_PROJECTION_PRODUCTS.map(
                 (p) => `• ${p}: ₹${(validatedBreakdown?.[p] ?? 0).toLocaleString('en-IN')}`,
               ).join('<br>')}<br><strong>Reason for Lapse:</strong> ${escapeHtml(validatedLapseReason)}<br>`
-            : '';
+            : effectiveIsCustomerNameEdit && validatedNameEdit
+              ? `<br><strong>Customer Name Correction Details:</strong><br>• <strong>Where to Update:</strong> ${escapeHtml(validatedNameEdit.recordScopeLabel)}<br>• <strong>Current (Wrong) Name:</strong> ${escapeHtml(validatedNameEdit.currentCustomerName)}<br>• <strong>Correct Name:</strong> ${escapeHtml(validatedNameEdit.correctCustomerName)}<br>• <strong>Entry Date:</strong> ${escapeHtml(validatedNameEdit.entryDate || dateLabel || 'N/A')}${validatedNameEdit.category ? `<br>• <strong>Category:</strong> ${escapeHtml(validatedNameEdit.category)}` : ''}${validatedNameEdit.referenceInfo ? `<br>• <strong>Reference (Tracking # / Phone / PAN):</strong> ${escapeHtml(validatedNameEdit.referenceInfo)}` : ''}<br><strong>Remarks:</strong> ${escapeHtml(validatedNameEdit.remarks)}<br>`
+              : structuredDynamicForm
+                ? `<br><strong>${escapeHtml(structuredDynamicForm.title)}:</strong><br>${structuredDynamicForm.fields
+                    .map((f) => `• <strong>${escapeHtml(f.label)}:</strong> ${escapeHtml(f.value)}`)
+                    .join('<br>')}${structuredDynamicForm.remarks ? `<br><strong>Remarks:</strong> ${escapeHtml(structuredDynamicForm.remarks)}` : ''}<br>`
+                : '';
         const detailsHtml = `
           A Data Entry support request has been routed to <strong>${teamLabel}</strong>.<br><br>
           <strong>Ticket ID:</strong> ${escapeHtml(ticketId || 'SR-SUPPORT')}<br>
@@ -910,7 +1011,9 @@ serve(async (req) => {
                       title: `[${teamLabel}] ${authoritativeBranch} (${authoritativeStateHead})`,
                       body: effectiveIsMissedProjection
                         ? `Missed Projection · Total ₹${validatedTotal.toLocaleString('en-IN')} | Lapse: ${validatedLapseReason.slice(0, 90)}`
-                        : `${staffName || 'Staff'}: ${String(summary || title || 'Help Needed').slice(0, 120)}`,
+                        : effectiveIsCustomerNameEdit && validatedNameEdit
+                          ? `Name Edit: "${validatedNameEdit.currentCustomerName}" -> "${validatedNameEdit.correctCustomerName}" | ${validatedNameEdit.remarks.slice(0, 80)}`
+                          : `${staffName || 'Staff'}: ${String(summary || title || 'Help Needed').slice(0, 120)}`,
                     },
                     data: { action: 'support_escalation', ticketId: ticketId || '' },
                   },
@@ -945,6 +1048,8 @@ serve(async (req) => {
       const {
         ticketId,
         decision,
+        requestType,
+        requestPayload,
         branchName,
         stateHeadName,
         stateHeadEmail,
@@ -957,6 +1062,9 @@ serve(async (req) => {
       } = payload || {};
 
       const isApproved = String(decision || '').toLowerCase() === 'approved';
+      const isNameEditDecision = requestType === 'customer_name_edit';
+      const isAdminDynamicDecision = requestType === 'admin_request';
+      const nameEditInfo = requestPayload && typeof requestPayload === 'object' ? requestPayload : {};
       const statusTitle = isApproved ? 'Approved' : 'Rejected';
       const PRODUCTS = ['Loan', 'Insurance', 'Forex', 'Consultancy', 'Investments'] as const;
       const breakdown = projectionBreakdown && typeof projectionBreakdown === 'object' ? projectionBreakdown : {};
@@ -984,9 +1092,21 @@ serve(async (req) => {
           (p) => `• ${p}: ₹${Math.round(Number(breakdown[p]) || 0).toLocaleString('en-IN')}`,
         ).join('<br>');
 
-        const detailsHtml = isApproved
-          ? `Your missed projection request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'Today')}) has been <strong>APPROVED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong> and automatically logged in the Data Entry Terminal.<br><br><strong>Approved Projection Breakdown:</strong><br>${breakdownHtml}<br><br><strong>Total Projection:</strong> ₹${Math.round(safeTotal).toLocaleString('en-IN')}`
-          : `Your missed projection request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'Today')}) was <strong>REJECTED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong>.<br><br>Please contact Admin if you need further clarification.`;
+        const dynamicFieldsHtml = Array.isArray(nameEditInfo.fields)
+          ? nameEditInfo.fields
+              .map((f: any) => `• <strong>${escapeHtml(f.label || '')}:</strong> ${escapeHtml(f.value || '')}`)
+              .join('<br>')
+          : '';
+
+        const detailsHtml = isNameEditDecision
+          ? isApproved
+            ? `Your customer name correction request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'N/A')}) has been <strong>APPROVED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong>.<br><br><strong>Wrong Name:</strong> ${escapeHtml(nameEditInfo.currentCustomerName || 'N/A')}<br><strong>Correct Name:</strong> ${escapeHtml(nameEditInfo.correctCustomerName || 'N/A')}<br><strong>Where:</strong> ${escapeHtml(nameEditInfo.recordScopeLabel || 'Both Places')}`
+            : `Your customer name correction request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'N/A')}) was <strong>REJECTED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong>.<br><br><strong>Requested Change:</strong> ${escapeHtml(nameEditInfo.currentCustomerName || 'N/A')} → ${escapeHtml(nameEditInfo.correctCustomerName || 'N/A')}<br><br>Please contact Admin if you need further clarification.`
+          : isAdminDynamicDecision
+            ? `Your Admin request <strong>${escapeHtml(nameEditInfo.formTitle || 'Operational Request')}</strong> (<strong>${escapeHtml(ticketId || '')}</strong>) for <strong>${escapeHtml(branchName || 'Branch')}</strong> was <strong>${statusTitle.toUpperCase()}</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong>.${dynamicFieldsHtml ? `<br><br>${dynamicFieldsHtml}` : ''}`
+            : isApproved
+              ? `Your missed projection request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'Today')}) has been <strong>APPROVED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong> and automatically logged in the Data Entry Terminal.<br><br><strong>Approved Projection Breakdown:</strong><br>${breakdownHtml}<br><br><strong>Total Projection:</strong> ₹${Math.round(safeTotal).toLocaleString('en-IN')}`
+              : `Your missed projection request <strong>${escapeHtml(ticketId || '')}</strong> for <strong>${escapeHtml(branchName || 'Branch')}</strong> (${escapeHtml(dateLabel || 'Today')}) was <strong>REJECTED</strong> by <strong>${escapeHtml(approverName || 'Admin')}</strong>.<br><br>Please contact Admin if you need further clarification.`;
 
         tasks.push(
           fetch('https://api.resend.com/emails', {
@@ -998,12 +1118,24 @@ serve(async (req) => {
             body: JSON.stringify({
               from: 'Siroi Support Assistant <ithelp@siroiforex.com>',
               to: recipientEmails,
-              subject: `[${ticketId || 'PROJECTION'}] Missed Projection ${statusTitle} — ${branchName || 'Branch'}`,
+              subject: isNameEditDecision
+                ? `[${ticketId || 'NAME EDIT'}] Customer Name Edit ${statusTitle} — ${branchName || 'Branch'}`
+                : isAdminDynamicDecision
+                  ? `[${ticketId || 'ADMIN'}] ${nameEditInfo.formTitle || 'Admin Request'} ${statusTitle} — ${branchName || 'Branch'}`
+                  : `[${ticketId || 'PROJECTION'}] Missed Projection ${statusTitle} — ${branchName || 'Branch'}`,
               html: generateEmailHtml(
                 requestedByName || stateHeadName || branchName || 'Team',
                 detailsHtml,
-                `₹${Math.round(safeTotal).toLocaleString('en-IN')}`,
-                `Projection ${statusTitle}`,
+                isNameEditDecision
+                  ? String(nameEditInfo.correctCustomerName || ticketId || 'NAME EDIT')
+                  : isAdminDynamicDecision
+                    ? String(ticketId || 'ADMIN')
+                    : `₹${Math.round(safeTotal).toLocaleString('en-IN')}`,
+                isNameEditDecision
+                  ? `Name Correction ${statusTitle}`
+                  : isAdminDynamicDecision
+                    ? `Request ${statusTitle}`
+                    : `Projection ${statusTitle}`,
               ),
             }),
           }),
@@ -1042,10 +1174,14 @@ serve(async (req) => {
                   message: {
                     token: t.token,
                     notification: {
-                      title: `Projection ${statusTitle} · ${branchName || 'Branch'}`,
-                      body: isApproved
-                        ? `${approverName || 'Admin'} approved ₹${Math.round(safeTotal).toLocaleString('en-IN')} (${dateLabel || 'Today'}).`
-                        : `${approverName || 'Admin'} rejected projection request ${ticketId || ''}.`,
+                      title: isNameEditDecision
+                        ? `Name Edit ${statusTitle} · ${branchName || 'Branch'}`
+                        : `Projection ${statusTitle} · ${branchName || 'Branch'}`,
+                      body: isNameEditDecision
+                        ? `${approverName || 'Admin'} ${statusTitle.toLowerCase()} "${nameEditInfo.currentCustomerName || ''}" -> "${nameEditInfo.correctCustomerName || ''}" (${ticketId || ''}).`
+                        : isApproved
+                          ? `${approverName || 'Admin'} approved ₹${Math.round(safeTotal).toLocaleString('en-IN')} (${dateLabel || 'Today'}).`
+                          : `${approverName || 'Admin'} rejected projection request ${ticketId || ''}.`,
                     },
                     data: { action: 'projection_request_decision', decision: statusTitle.toLowerCase(), ticketId: ticketId || '' },
                   },

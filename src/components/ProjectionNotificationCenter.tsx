@@ -4,11 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Dialog, Popover } from "react-aria-components";
 import {
+  RiArrowRightLine,
   RiCheckLine,
   RiCheckboxCircleFill,
   RiCloseCircleFill,
   RiCloseLine,
   RiDeleteBin6Line,
+  RiEditLine,
   RiNotificationLine,
   RiNotificationOffLine,
   RiTimeFill,
@@ -28,13 +30,23 @@ import {
   MISSED_PROJECTION_PRODUCTS,
   type MissedProjectionProduct,
 } from "@/utils/chatbot/missedProjection";
+import type { CustomerNameEditPayload } from "@/utils/chatbot/customerNameEdit";
 import { resolveStateHeadForBranch } from "@/utils/chatbot/rbac";
 import { cx } from "@/utils/cx";
 import { useDismissOnOutsidePress } from "@/utils/use-dismiss-on-outside-press";
 
+export interface AdminDynamicRequestPayload {
+  formId?: string;
+  formTitle?: string;
+  fields?: Array<{ id?: string; label: string; value: string }>;
+  remarks?: string;
+}
+
 export interface ProjectionRequestRecord {
   id: string;
   ticket_id: string;
+  request_type?: "missed_projection" | "customer_name_edit" | "admin_request";
+  request_payload?: (Partial<CustomerNameEditPayload> & AdminDynamicRequestPayload) | null;
   branch_id: string;
   branch_name: string;
   state_head_name: string;
@@ -221,10 +233,24 @@ export function ProjectionNotificationCenter({
             setRequests((prev) => [row, ...prev.filter((r) => r.id !== row.id)]);
 
             if (mode === "admin" && row.status === "pending") {
-              toast.info(`New Projection Request · ${row.branch_name}`, {
-                id: `proj-req-new-${row.id}`,
-                description: `${row.state_head_name} requested ₹${Math.round(Number(row.total_amount) || 0).toLocaleString("en-IN")} (${row.ticket_id}).`,
-              });
+              if (row.request_type === "customer_name_edit") {
+                const editInfo = row.request_payload || {};
+                toast.info(`Customer Name Edit · ${row.branch_name}`, {
+                  id: `proj-req-new-${row.id}`,
+                  description: `${editInfo.currentCustomerName || "Wrong name"} → ${editInfo.correctCustomerName || "Correct name"} (${row.ticket_id}).`,
+                });
+              } else if (row.request_type === "admin_request") {
+                const reqInfo = row.request_payload || {};
+                toast.info(`${reqInfo.formTitle || "Admin Request"} · ${row.branch_name}`, {
+                  id: `proj-req-new-${row.id}`,
+                  description: `${row.requested_by_name}: ${(row.lapse_reason || "").slice(0, 90)} (${row.ticket_id}).`,
+                });
+              } else {
+                toast.info(`New Projection Request · ${row.branch_name}`, {
+                  id: `proj-req-new-${row.id}`,
+                  description: `${row.state_head_name} requested ₹${Math.round(Number(row.total_amount) || 0).toLocaleString("en-IN")} (${row.ticket_id}).`,
+                });
+              }
             }
           } else if (payload.eventType === "UPDATE") {
             const row = payload.new as ProjectionRequestRecord;
@@ -236,17 +262,43 @@ export function ProjectionNotificationCenter({
             });
 
             if (mode === "branch" && prevRow?.status !== row.status) {
+              const isNameEdit = row.request_type === "customer_name_edit";
+              const isAdminDynamic = row.request_type === "admin_request";
+              const editInfo = row.request_payload || {};
               if (row.status === "approved") {
-                toast.saved(`Projection Approved · ${row.ticket_id}`, {
-                  id: `proj-req-approved-${row.id}`,
-                  description: `${row.decision_by_name || "Admin"} approved ₹${Math.round(Number(row.total_amount) || 0).toLocaleString("en-IN")} for ${row.branch_name} (${row.date_label}).`,
-                });
-                onApprovedRef.current?.(row);
+                if (isNameEdit) {
+                  toast.saved(`Name Edit Approved · ${row.ticket_id}`, {
+                    id: `proj-req-approved-${row.id}`,
+                    description: `${row.decision_by_name || "Admin"} approved renaming "${editInfo.currentCustomerName || ""}" to "${editInfo.correctCustomerName || ""}".`,
+                  });
+                } else if (isAdminDynamic) {
+                  toast.saved(`Request Approved · ${row.ticket_id}`, {
+                    id: `proj-req-approved-${row.id}`,
+                    description: `${row.decision_by_name || "Admin"} approved ${editInfo.formTitle || "your Admin request"}.`,
+                  });
+                } else {
+                  toast.saved(`Projection Approved · ${row.ticket_id}`, {
+                    id: `proj-req-approved-${row.id}`,
+                    description: `${row.decision_by_name || "Admin"} approved ₹${Math.round(Number(row.total_amount) || 0).toLocaleString("en-IN")} for ${row.branch_name} (${row.date_label}).`,
+                  });
+                  onApprovedRef.current?.(row);
+                }
               } else if (row.status === "rejected") {
-                toast.error(`Projection Request Rejected · ${row.ticket_id}`, {
-                  id: `proj-req-rejected-${row.id}`,
-                  description: `${row.decision_by_name || "Admin"} rejected the missed-projection request for ${row.date_label}.`,
-                });
+                toast.error(
+                  isNameEdit
+                    ? `Name Edit Rejected · ${row.ticket_id}`
+                    : isAdminDynamic
+                      ? `Request Rejected · ${row.ticket_id}`
+                      : `Projection Request Rejected · ${row.ticket_id}`,
+                  {
+                    id: `proj-req-rejected-${row.id}`,
+                    description: isNameEdit
+                      ? `${row.decision_by_name || "Admin"} rejected the customer name edit request (${row.ticket_id}).`
+                      : isAdminDynamic
+                        ? `${row.decision_by_name || "Admin"} rejected ${editInfo.formTitle || "your request"} (${row.ticket_id}).`
+                        : `${row.decision_by_name || "Admin"} rejected the missed-projection request for ${row.date_label}.`,
+                  },
+                );
               }
             }
           } else if (payload.eventType === "DELETE") {
@@ -324,14 +376,18 @@ export function ProjectionNotificationCenter({
     setBusyAction(decision === "approved" ? "approve" : "reject");
 
     try {
+      const isNameEdit = req.request_type === "customer_name_edit";
+      const isAdminDynamic = req.request_type === "admin_request";
+      const isNonProjection = isNameEdit || isAdminDynamic;
+      const editInfo = req.request_payload || {};
       const breakdown = req.projection_breakdown || {};
       const totalAmt = MISSED_PROJECTION_PRODUCTS.reduce(
         (sum, prod) => sum + (Number(breakdown[prod]) || 0),
         0,
       ) || Number(req.total_amount) || 0;
 
-      // 1. When APPROVED, auto-lodge the branch's projection in public.entries so today's grid unlocks & dashboard reflects it
-      if (decision === "approved") {
+      // 1. For Missed Projections: when APPROVED, auto-lodge the branch's projection in public.entries so today's grid unlocks & dashboard reflects it
+      if (!isNonProjection && decision === "approved") {
         const entryItems = MISSED_PROJECTION_PRODUCTS.map((prod) => ({
           isManual: true,
           category: prod,
@@ -411,16 +467,34 @@ export function ProjectionNotificationCenter({
       );
 
       // 3. Audit trail
-      const breakdownText = MISSED_PROJECTION_PRODUCTS.map(
-        (p) => `${p}: ₹${Math.round(Number(breakdown[p]) || 0).toLocaleString("en-IN")}`,
-      ).join(", ");
-      const actionTag = decision === "approved" ? "PROJECTION APPROVED" : "PROJECTION REJECTED";
-      await supabase.from("upload_audit_logs").insert({
-        filename: `[${actionTag} · ${req.ticket_id}] ${req.branch_name} (${req.entry_date}) — Total ₹${Math.round(totalAmt).toLocaleString("en-IN")} (${breakdownText})`,
-        uploaded_by: `${resolvedApproverName} (Admin Decision)`,
-        email_id: cleanEmail || req.recipient_admin_email,
-        file_url: "PROJECTION_REQUEST_DECISION",
-      });
+      if (isNameEdit) {
+        const actionTag = decision === "approved" ? "CUSTOMER NAME EDIT APPROVED" : "CUSTOMER NAME EDIT REJECTED";
+        await supabase.from("upload_audit_logs").insert({
+          filename: `[${actionTag} · ${req.ticket_id}] ${req.branch_name} (${req.entry_date}) — "${editInfo.currentCustomerName || ""}" -> "${editInfo.correctCustomerName || ""}" | Remarks: ${req.lapse_reason}`,
+          uploaded_by: `${resolvedApproverName} (Admin Decision)`,
+          email_id: cleanEmail || req.recipient_admin_email,
+          file_url: "PROJECTION_REQUEST_DECISION",
+        });
+      } else if (isAdminDynamic) {
+        const actionTag = decision === "approved" ? "ADMIN REQUEST APPROVED" : "ADMIN REQUEST REJECTED";
+        await supabase.from("upload_audit_logs").insert({
+          filename: `[${actionTag} · ${req.ticket_id}] ${editInfo.formTitle || "Admin Request"} · ${req.branch_name} (${req.entry_date}) | Remarks: ${req.lapse_reason}`,
+          uploaded_by: `${resolvedApproverName} (Admin Decision)`,
+          email_id: cleanEmail || req.recipient_admin_email,
+          file_url: "PROJECTION_REQUEST_DECISION",
+        });
+      } else {
+        const breakdownText = MISSED_PROJECTION_PRODUCTS.map(
+          (p) => `${p}: ₹${Math.round(Number(breakdown[p]) || 0).toLocaleString("en-IN")}`,
+        ).join(", ");
+        const actionTag = decision === "approved" ? "PROJECTION APPROVED" : "PROJECTION REJECTED";
+        await supabase.from("upload_audit_logs").insert({
+          filename: `[${actionTag} · ${req.ticket_id}] ${req.branch_name} (${req.entry_date}) — Total ₹${Math.round(totalAmt).toLocaleString("en-IN")} (${breakdownText})`,
+          uploaded_by: `${resolvedApproverName} (Admin Decision)`,
+          email_id: cleanEmail || req.recipient_admin_email,
+          file_url: "PROJECTION_REQUEST_DECISION",
+        });
+      }
 
       // 4. Notify the branch / requester via Edge Function (Email + Push alongside live Realtime)
       const stateHeadInfo = resolveStateHeadForBranch(req.branch_id || req.branch_name);
@@ -431,6 +505,8 @@ export function ProjectionNotificationCenter({
             payload: {
               ticketId: req.ticket_id,
               decision,
+              requestType: req.request_type || "missed_projection",
+              requestPayload: editInfo,
               branchId: req.branch_id,
               branchName: req.branch_name,
               stateHeadName: req.state_head_name || stateHeadInfo.stateHeadName,
@@ -454,7 +530,11 @@ export function ProjectionNotificationCenter({
       if (decision === "approved") {
         toast.saved(`Approved · ${req.branch_name}`, {
           id: `proj-approved-${req.id}`,
-          description: `₹${Math.round(totalAmt).toLocaleString("en-IN")} logged for ${req.date_label} and branch notified.`,
+          description: isNameEdit
+            ? `Customer name edit (${req.ticket_id}) marked approved and branch notified.`
+            : isAdminDynamic
+              ? `${editInfo.formTitle || "Admin request"} (${req.ticket_id}) approved and branch notified.`
+              : `₹${Math.round(totalAmt).toLocaleString("en-IN")} logged for ${req.date_label} and branch notified.`,
         });
       } else {
         toast.info(`Rejected · ${req.branch_name}`, {
@@ -523,7 +603,7 @@ export function ProjectionNotificationCenter({
           { id: "rejected", label: "Rejected" },
         ];
 
-  const headerTitle = mode === "admin" ? "Projection Requests" : "Notifications";
+  const headerTitle = mode === "admin" ? "Admin Requests" : "Notifications";
   const headerSubtitle =
     mode === "admin"
       ? counts.pending > 0
@@ -656,8 +736,8 @@ export function ProjectionNotificationCenter({
                       <p className="text-body-medium text-text-primary">You’re all caught up.</p>
                       <p className="max-w-64 text-body-regular text-text-secondary">
                         {mode === "admin"
-                          ? "Missed-projection requests raised by branches will appear here with product figures."
-                          : "Admin decisions on your branch's projection requests will appear here."}
+                          ? "Missed-projection and customer name edit requests raised by branches will appear here."
+                          : "Admin decisions on your branch's requests will appear here."}
                       </p>
                     </div>
                   ) : (
@@ -666,6 +746,9 @@ export function ProjectionNotificationCenter({
                         {visibleRequests.map((item) => {
                           const unread = isUnread(item);
                           const isItemBusy = busyId === item.id;
+                          const isNameEdit = item.request_type === "customer_name_edit";
+                          const isAdminDynamic = item.request_type === "admin_request";
+                          const editInfo = item.request_payload || {};
                           const breakdown = item.projection_breakdown || {};
                           const total =
                             Number(item.total_amount) ||
@@ -686,7 +769,9 @@ export function ProjectionNotificationCenter({
                               ? RiCheckboxCircleFill
                               : item.status === "rejected"
                                 ? RiCloseCircleFill
-                                : RiTimeFill;
+                                : isNameEdit || isAdminDynamic
+                                  ? RiEditLine
+                                  : RiTimeFill;
 
                           return (
                             <motion.article
@@ -719,6 +804,16 @@ export function ProjectionNotificationCenter({
                                       <Chip variant="caption" color="soft" className="py-0">
                                         {item.ticket_id}
                                       </Chip>
+                                      {isNameEdit && (
+                                        <Chip variant="caption" color="blue" className="py-0">
+                                          Name Edit
+                                        </Chip>
+                                      )}
+                                      {isAdminDynamic && (
+                                        <Chip variant="caption" color="orange" className="py-0">
+                                          {editInfo.formTitle || "Admin Request"}
+                                        </Chip>
+                                      )}
                                     </div>
                                     <p className="text-caption-1-regular text-text-secondary">
                                       State Head: <span className="text-text-primary">{item.state_head_name}</span> ·{" "}
@@ -739,53 +834,129 @@ export function ProjectionNotificationCenter({
                                   </div>
                                 </div>
 
-                                {/* Product-Wise Projection Numbers Block */}
-                                <div className="flex flex-col gap-2 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="text-caption-2-medium text-text-tertiary">
-                                      Requested Projection
-                                    </span>
-                                    <span className="text-body-2-semibold tabular-nums text-text-primary">
-                                      ₹{Math.round(total).toLocaleString("en-IN")}
-                                    </span>
-                                  </div>
+                                {isNameEdit ? (
+                                  /* Customer Name Correction Details Block */
+                                  <div className="flex flex-col gap-2 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-caption-2-medium text-text-tertiary">
+                                        Customer Name Correction
+                                      </span>
+                                      <Chip variant="caption" color="soft" className="py-0">
+                                        {editInfo.recordScopeLabel || "Both Places"}
+                                      </Chip>
+                                    </div>
 
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    {MISSED_PROJECTION_PRODUCTS.map((prod, idx) => {
-                                      const val = Number(breakdown[prod]) || 0;
-                                      return (
-                                        <div
-                                          key={prod}
-                                          className={cx(
-                                            "flex items-center justify-between gap-1.5 rounded-lg bg-background-primary-default px-2 py-1 border border-separator-border",
-                                            idx === MISSED_PROJECTION_PRODUCTS.length - 1 && "col-span-2",
-                                          )}
-                                        >
-                                          <span className="inline-flex min-w-0 items-center gap-1.5 text-caption-2-medium text-text-secondary">
-                                            <span
-                                              className={cx("size-2 shrink-0 rounded-full", PRODUCT_DOT_CLASS[prod])}
-                                              aria-hidden
-                                            />
-                                            <span className="truncate">{prod}</span>
+                                    <div className="flex flex-col gap-1.5 rounded-lg border border-separator-border bg-background-primary-default p-2">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <span className="text-caption-2-medium text-text-tertiary">
+                                          Wrong Name
+                                        </span>
+                                        <span className="text-end text-caption-1-medium text-text-error-primary line-through">
+                                          {editInfo.currentCustomerName || "—"}
+                                        </span>
+                                      </div>
+                                      <div className="flex items-start justify-between gap-2 border-t border-separator-border pt-1.5">
+                                        <span className="inline-flex items-center gap-1 text-caption-2-medium text-text-tertiary">
+                                          <RiArrowRightLine className="size-3 text-accent-600" aria-hidden />
+                                          <span>Correct Name</span>
+                                        </span>
+                                        <span className="text-end text-caption-1-semibold text-text-primary">
+                                          {editInfo.correctCustomerName || "—"}
+                                        </span>
+                                      </div>
+                                    </div>
+
+                                    {(editInfo.category || editInfo.referenceInfo) && (
+                                      <div className="flex flex-wrap items-center gap-1.5 text-caption-2-regular text-text-secondary">
+                                        {editInfo.category && (
+                                          <span className="rounded-md border border-separator-border bg-background-primary-default px-1.5 py-0.5">
+                                            Category: <span className="text-text-primary">{editInfo.category}</span>
                                           </span>
-                                          <span
+                                        )}
+                                        {editInfo.referenceInfo && (
+                                          <span className="rounded-md border border-separator-border bg-background-primary-default px-1.5 py-0.5">
+                                            Ref: <span className="text-text-primary">{editInfo.referenceInfo}</span>
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : isAdminDynamic ? (
+                                  /* Dynamic Admin Operational Request Details Block */
+                                  <div className="flex flex-col gap-2 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+                                    <span className="text-caption-2-medium text-text-tertiary">
+                                      {editInfo.formTitle || "Admin Operational Request"}
+                                    </span>
+                                    {Array.isArray(editInfo.fields) && editInfo.fields.length > 0 && (
+                                      <div className="flex flex-col gap-1.5 rounded-lg border border-separator-border bg-background-primary-default p-2">
+                                        {editInfo.fields.map((f, idx) => (
+                                          <div
+                                            key={`${f.label}-${idx}`}
                                             className={cx(
-                                              "text-caption-2-semibold tabular-nums whitespace-nowrap",
-                                              val > 0 ? "text-text-primary" : "text-text-tertiary",
+                                              "flex items-start justify-between gap-2",
+                                              idx > 0 && "border-t border-separator-border pt-1.5",
                                             )}
                                           >
-                                            ₹{Math.round(val).toLocaleString("en-IN")}
-                                          </span>
-                                        </div>
-                                      );
-                                    })}
+                                            <span className="text-caption-2-medium text-text-tertiary">
+                                              {f.label}
+                                            </span>
+                                            <span className="text-end text-caption-1-semibold text-text-primary">
+                                              {f.value}
+                                            </span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
-                                </div>
+                                ) : (
+                                  /* Product-Wise Projection Numbers Block */
+                                  <div className="flex flex-col gap-2 rounded-xl border border-separator-border bg-background-secondary-default p-2.5">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-caption-2-medium text-text-tertiary">
+                                        Requested Projection
+                                      </span>
+                                      <span className="text-body-2-semibold tabular-nums text-text-primary">
+                                        ₹{Math.round(total).toLocaleString("en-IN")}
+                                      </span>
+                                    </div>
 
-                                {/* Reason for Lapse */}
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      {MISSED_PROJECTION_PRODUCTS.map((prod, idx) => {
+                                        const val = Number(breakdown[prod]) || 0;
+                                        return (
+                                          <div
+                                            key={prod}
+                                            className={cx(
+                                              "flex items-center justify-between gap-1.5 rounded-lg bg-background-primary-default px-2 py-1 border border-separator-border",
+                                              idx === MISSED_PROJECTION_PRODUCTS.length - 1 && "col-span-2",
+                                            )}
+                                          >
+                                            <span className="inline-flex min-w-0 items-center gap-1.5 text-caption-2-medium text-text-secondary">
+                                              <span
+                                                className={cx("size-2 shrink-0 rounded-full", PRODUCT_DOT_CLASS[prod])}
+                                                aria-hidden
+                                              />
+                                              <span className="truncate">{prod}</span>
+                                            </span>
+                                            <span
+                                              className={cx(
+                                                "text-caption-2-semibold tabular-nums whitespace-nowrap",
+                                                val > 0 ? "text-text-primary" : "text-text-tertiary",
+                                              )}
+                                            >
+                                              ₹{Math.round(val).toLocaleString("en-IN")}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Reason / Remarks */}
                                 <div className="rounded-xl bg-background-secondary-default px-2.5 py-2 text-caption-1-regular text-text-secondary">
                                   <span className="text-caption-1-semibold text-text-primary">
-                                    Lapse reason:{" "}
+                                    {isNameEdit || isAdminDynamic ? "Remarks: " : "Lapse reason: "}
                                   </span>
                                   <span>{item.lapse_reason}</span>
                                   <span className="mt-1 block text-caption-2-regular text-text-tertiary">
@@ -868,7 +1039,11 @@ export function ProjectionNotificationCenter({
                                       className="py-0.5"
                                     >
                                       {item.status === "approved"
-                                        ? `Approved by ${(item.decision_by_name || "Admin").split(" ")[0]} · Projection Logged`
+                                        ? isNameEdit
+                                          ? `Approved by ${(item.decision_by_name || "Admin").split(" ")[0]} · Name Correction`
+                                          : isAdminDynamic
+                                            ? `Approved by ${(item.decision_by_name || "Admin").split(" ")[0]}`
+                                            : `Approved by ${(item.decision_by_name || "Admin").split(" ")[0]} · Projection Logged`
                                         : item.status === "rejected"
                                           ? `Rejected by ${(item.decision_by_name || "Admin").split(" ")[0]}`
                                           : `Pending review by ${(item.recipient_admin_name || "Admin").split(" ")[0]}`}

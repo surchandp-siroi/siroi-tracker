@@ -5,6 +5,8 @@ import { MANUAL_V2_CHUNKS, retrieveTopV2Chunks } from "../../../src/utils/chatbo
 import { resolveUserRbac, evaluateRbacForQuery, BRANCH_ID_TO_NAME } from "../../../src/utils/chatbot/rbac.ts";
 import { classifyAndGuardInput, sanitizeAssistantOutput } from "../../../src/utils/chatbot/guardrails.ts";
 import { selectFreeModelChain } from "../../../src/utils/chatbot/modelRouter.ts";
+import { isCustomerNameEditQuery } from "../../../src/utils/chatbot/customerNameEdit.ts";
+import { resolveDynamicSupportForm, sanitizeAiDynamicForm } from "../../../src/utils/chatbot/dynamicForms.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -30,14 +32,23 @@ STRICT RULES:
 4. Strict RBAC: Never reveal data from unauthorized branches, P&L, Consultant Payouts, or Hidden Consultants unless explicitly present inside [AUTHORIZED LIVE DATA].
 5. Privacy: Never output PAN numbers, Aadhaar numbers, bank account numbers, IFSC codes, personal phone numbers, or customer personal emails.
 6. Terminology & Communication Medium: Always say "Admin" or "Developer" — NEVER say "Super Admin". NEVER mention the communication medium (never say WhatsApp, SMS, text message, or email) — simply recommend "Connect Admin" or "Connect Developer" based on the issue.
-7. Auto-Recommendation & Triage: Based on the issue, automatically recommend whether to handle it self-service ("self_service"), connect with Admin ("admin" — ALWAYS for missed 11 AM projections, frozen Disbursed row overrides, target questions, or leadership approvals; missed projections MUST NEVER go to Developer, and remind the user to fill all 5 mandatory product projection figures — Loan, Insurance, Forex, Consultancy, Investments — plus the mandatory Reason for Lapse in the form below), or connect with Developer ("developer" — ONLY for technical bugs, crashes, login/OTP failures, or missing staff/manager/bank options). Return JSON ONLY with keys:
+7. Auto-Recommendation, Strict Ownership & Dynamic Forms: Based on the issue, automatically decide whether to handle it self-service ("self_service"), route strictly to Admin ("admin" — ALWAYS for missed 11 AM projections, wrong/misspelled customer name edits, editing/unlocking frozen or Disbursed rows, wrong amount/date/bank/status on saved records, deleting duplicate or wrong entries, target adjustments, backdated entries, consultant payouts, or leadership approvals; operational/business data corrections MUST NEVER go to Developer), or route strictly to Developer ("developer" — ONLY for technical software bugs, crashes, blank screens, login/OTP failures, or adding new Staff/Manager/Bank/Channel Partner/Product options to dropdowns). Whenever route is "admin" or "developer" for a novel issue, also include a tailored "dynamicForm" JSON object with 2-5 exact fields needed to resolve the request plus a mandatory "remarks" textarea field. Return JSON ONLY with keys:
 {
   "answer": "concise plain-English answer (max 6 short lines, no markdown bold ** asterisks, no mention of WhatsApp or SMS)",
   "route": "self_service" | "admin" | "developer",
   "routeReason": "one short sentence explaining why Admin, Developer, or self-service is recommended",
   "suggestedTitle": "3-6 word ticket subject",
   "suggestedSummary": "one sentence summary",
-  "followUps": ["up to 2 short follow-up questions"]
+  "followUps": ["up to 2 short follow-up questions"],
+  "dynamicForm": {
+    "formId": "short_snake_id",
+    "title": "Short Form Title",
+    "subtitle": "One-line explanation of who handles this",
+    "route": "admin" | "developer",
+    "fields": [
+      { "id": "fieldId", "label": "Field Label", "type": "text" | "date" | "number" | "select" | "textarea", "required": true, "placeholder": "Helpful hint", "options": ["Optional for select"] }
+    ]
+  }
 }`;
 
 async function embedWithFreeGemini(text: string): Promise<number[] | null> {
@@ -291,6 +302,37 @@ function buildDeterministicFallback(
       suggestedTitle: "Missed 11 AM Projection Request",
       suggestedSummary: message,
       followUps: ["How do I lodge a daily projection?", "How do I export the table?"],
+    };
+  }
+
+  // Wrong customer name edits are ALWAYS operational Admin work — never routed to Developer
+  if (isCustomerNameEditQuery(lower)) {
+    return {
+      answer: `Customer name corrections for ${branch} are handled strictly by Admin (Sharju or Surchand) — not by Developer. Fill in the Customer Name Correction Request form below with the Wrong Customer Name, Correct Customer Name, Entry Date, and mandatory Remarks, then send it to Admin.`,
+      route: "admin" as const,
+      routeReason: "Customer name corrections are operational updates handled strictly by Admin (Sharju / Surchand) — not a Developer task.",
+      suggestedTitle: "Customer Name Correction Request",
+      suggestedSummary: message,
+      followUps: ["Why is my table locked today?", "How do I export the table?"],
+      dynamicForm: null,
+    };
+  }
+
+  // Deterministic dynamic form matcher strictly enforces Admin vs Developer ownership
+  const matchedDynamicForm = resolveDynamicSupportForm(message, {
+    defaultDate: context?.entryDate || "",
+    projectionStatus: context?.projectionStatus,
+  });
+  if (matchedDynamicForm) {
+    const ownerLabel = matchedDynamicForm.route === "admin" ? "Admin (Sharju or Surchand)" : "Developer";
+    return {
+      answer: `${matchedDynamicForm.subtitle} Fill in the exact details and mandatory remarks in the ${matchedDynamicForm.title} form below to send it directly to ${ownerLabel}.`,
+      route: matchedDynamicForm.route,
+      routeReason: matchedDynamicForm.routeReason,
+      suggestedTitle: matchedDynamicForm.title,
+      suggestedSummary: message,
+      followUps: ["Why is my table locked today?", "How do I export the table?"],
+      dynamicForm: matchedDynamicForm,
     };
   }
 
@@ -585,6 +627,8 @@ serve(async (req) => {
       /\b(missed\s+(today'?s\s+)?(11|projection)|forgot\s+(to\s+(lodge|enter|put|add|submit)\s+)?(today'?s\s+)?projection|late\s+projection|projection\s+(missed|window|cutoff|closed|lapse)|after\s+11|past\s+11|11\s*am\s*(projection|window|cutoff))\b/i.test(
         message,
       );
+    const isCustomerNameEditHardLock = isCustomerNameEditQuery(message);
+    const isAdminHardLock = isMissedProjHardLock || isCustomerNameEditHardLock;
 
     await ensureV2ChunksSeeded();
     const queryEmbedding = await embedWithFreeGemini(message);
@@ -599,10 +643,11 @@ serve(async (req) => {
 
       const hit = Array.isArray(cached) && cached.length > 0 ? cached[0] : null;
       const hitPayload = hit?.response_payload;
-      // Never serve a cached non-admin route for missed-projection queries
+      // Never serve a cached non-admin route for missed-projection or customer-name-edit queries
       const isValidCacheHit =
         Boolean(hit && hitPayload) &&
-        (!isMissedProjHardLock || hitPayload?.route === "admin");
+        (!isAdminHardLock || hitPayload?.route === "admin") &&
+        (!isCustomerNameEditHardLock || /customer\s+name\s+correction/i.test(String(hitPayload?.suggestedTitle || "")));
 
       if (isValidCacheHit && hit) {
         await supabaseAdmin
@@ -610,7 +655,7 @@ serve(async (req) => {
           .update({ hit_count: (hit.hit_count || 0) + 1 })
           .eq("id", hit.id);
 
-        const payload = isMissedProjHardLock ? { ...hitPayload, route: "admin" } : hitPayload;
+        const payload = isAdminHardLock ? { ...hitPayload, route: "admin" } : hitPayload;
         const latencyMs = Date.now() - startedAt;
         const { data: trace } = await supabaseAdmin
           .from("chatbot_traces")
@@ -696,22 +741,54 @@ ${message}`;
       allowInternalSiroiEmails: false,
     });
 
-    const resolvedRoute = isMissedProjHardLock
+    const deterministicDynamicForm =
+      !isMissedProjHardLock && !isCustomerNameEditHardLock
+        ? resolveDynamicSupportForm(message, {
+            defaultDate: context?.entryDate || "",
+            projectionStatus: context?.projectionStatus,
+          })
+        : null;
+
+    const resolvedRoute = isAdminHardLock
       ? "admin"
-      : modelRes?.parsed?.route === "admin" || modelRes?.parsed?.route === "super_admin"
-        ? "admin"
-        : modelRes?.parsed?.route === "developer"
-          ? "developer"
-          : modelRes?.parsed?.route === "self_service"
-            ? (fallbackRes.route === "developer" || fallbackRes.route === "admin" ? fallbackRes.route : "self_service")
-            : fallbackRes.route;
+      : deterministicDynamicForm
+        ? deterministicDynamicForm.route
+        : modelRes?.parsed?.route === "admin" || modelRes?.parsed?.route === "super_admin"
+          ? "admin"
+          : modelRes?.parsed?.route === "developer"
+            ? "developer"
+            : modelRes?.parsed?.route === "self_service"
+              ? (fallbackRes.route === "developer" || fallbackRes.route === "admin" ? fallbackRes.route : "self_service")
+              : fallbackRes.route;
+
+    const resolvedDynamicForm =
+      isMissedProjHardLock || isCustomerNameEditHardLock
+        ? null
+        : deterministicDynamicForm
+          ? deterministicDynamicForm
+          : resolvedRoute === "admin" || resolvedRoute === "developer"
+            ? sanitizeAiDynamicForm(modelRes?.parsed?.dynamicForm, resolvedRoute, context?.entryDate || "")
+            : null;
 
     const responsePayload = {
-      answer: sanitized.sanitizedText,
+      answer: isCustomerNameEditHardLock
+        ? fallbackRes.answer
+        : deterministicDynamicForm && modelRes?.parsed?.route !== deterministicDynamicForm.route
+          ? fallbackRes.answer
+          : sanitized.sanitizedText,
       route: resolvedRoute,
-      routeReason: modelRes?.parsed?.routeReason || fallbackRes.routeReason,
-      suggestedTitle: modelRes?.parsed?.suggestedTitle || fallbackRes.suggestedTitle,
+      routeReason: isCustomerNameEditHardLock
+        ? fallbackRes.routeReason
+        : deterministicDynamicForm
+          ? deterministicDynamicForm.routeReason
+          : modelRes?.parsed?.routeReason || fallbackRes.routeReason,
+      suggestedTitle: isCustomerNameEditHardLock
+        ? "Customer Name Correction Request"
+        : deterministicDynamicForm
+          ? deterministicDynamicForm.title
+          : resolvedDynamicForm?.title || modelRes?.parsed?.suggestedTitle || fallbackRes.suggestedTitle,
       suggestedSummary: modelRes?.parsed?.suggestedSummary || fallbackRes.suggestedSummary,
+      dynamicForm: resolvedDynamicForm,
       followUps:
         Array.isArray(modelRes?.parsed?.followUps) && modelRes.parsed.followUps.length > 0
           ? modelRes.parsed.followUps.slice(0, 2)

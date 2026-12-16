@@ -115,6 +115,26 @@ export const MANUAL_V2_CHUNKS: ManualV2Chunk[] = [
     allowedRoles: ALL_ROLES,
   },
   {
+    chunkKey: "v2_s06_customer_name_correction",
+    sectionNumber: "6.6",
+    sectionTitle: "Correcting a Wrong Customer Name",
+    content:
+      "Wrong or misspelled customer names on saved, locked, or disbursed records cannot be edited directly by branch logins and are NOT a Developer task. Customer name corrections are handled strictly by Admin (Sharju or Surchand). Use the Customer Name Correction Request form in Ask Help — enter the Wrong Customer Name, the Correct Customer Name, Entry Date, where it needs updating (Data Entry Terminal, Customer Data Portal, or Both), optional Category/Reference, and mandatory Remarks explaining the correction, then click Connect Admin.",
+    keywords: [
+      "customer name",
+      "wrong name",
+      "edit name",
+      "change name",
+      "correct name",
+      "spelling",
+      "typo",
+      "rename",
+      "misspelled",
+      "remarks",
+    ],
+    allowedRoles: ALL_ROLES,
+  },
+  {
     chunkKey: "v2_s07_table_tools",
     sectionNumber: "7",
     sectionTitle: "Table Power Tools: Filter, Search, Expand & Full Screen",
@@ -137,7 +157,7 @@ export const MANUAL_V2_CHUNKS: ManualV2Chunk[] = [
     sectionNumber: "9",
     sectionTitle: "Troubleshooting & Escalation Guide",
     content:
-      "Common fixes: Table locked today -> Lodge Daily Projection between 06:00 AM and 11:00 AM (if past 11:00 AM, connect with Admin — Sharju or Surchand — your branch's State Head name is attached automatically; you must fill all 5 product projection figures — Loan, Insurance, Forex, Consultancy, Investments — and the mandatory Reason for Lapse). Repayment Bank or EMI Date mandatory error -> Fill the red-outlined cell and click Save Record. Cannot edit completed Disbursed row -> Completed rows auto-freeze; connect with Admin (Sharju or Surchand) for post-disbursement edits. Customer missing from dropdown -> Register customer in Customer Data Entry first. Download button disabled in Export popup -> Select Your Name (Staff) first. Missing staff/manager/bank option, OTP failures, or technical bugs -> Connect with Developer.",
+      "Common fixes: Table locked today -> Lodge Daily Projection between 06:00 AM and 11:00 AM (if past 11:00 AM, connect with Admin — Sharju or Surchand — your branch's State Head name is attached automatically; you must fill all 5 product projection figures — Loan, Insurance, Forex, Consultancy, Investments — and the mandatory Reason for Lapse). Wrong customer name -> Operational data corrections are handled strictly by Admin (Sharju or Surchand), never Developer; submit the Customer Name Correction Request form with Wrong Name, Correct Name, Entry Date, and mandatory Remarks. Repayment Bank or EMI Date mandatory error -> Fill the red-outlined cell and click Save Record. Cannot edit completed Disbursed row -> Completed rows auto-freeze; connect with Admin (Sharju or Surchand) for post-disbursement edits. Customer missing from dropdown -> Register customer in Customer Data Entry first. Download button disabled in Export popup -> Select Your Name (Staff) first. Missing staff/manager/bank option, OTP failures, or technical bugs -> Connect with Developer.",
     keywords: ["troubleshoot", "help", "error", "fix", "admin", "developer", "escalate", "otp", "bug", "connect"],
     allowedRoles: ALL_ROLES,
   },
