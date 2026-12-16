@@ -236,12 +236,19 @@ export default function CustomerDataEntryPage() {
         typeof window !== 'undefined' &&
         (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-    // Resolve user's designated branch based on login profile / accounts
+    // Resolve user's designated branch based on login profile / accounts.
+    // Never inherit the legacy 'HO' placeholder for Admin/Executive accounts — they must explicitly select a branch.
+    const isHoPlaceholder = (loc?: string | null) => {
+        const clean = (loc || '').toLowerCase().trim();
+        return clean === 'ho' || clean === 'head office';
+    };
     const userBranchAccount = currentUser?.email ? BRANCH_ACCOUNTS[currentUser.email.toLowerCase().trim()] : null;
     const userBranchId = currentUser?.branchId || userBranchAccount?.branchId;
-    const userBranchName = userBranchAccount?.branchName ||
+    const rawLatestLocation = currentUser?.latestLocation;
+    const userBranchName =
+        userBranchAccount?.branchName ||
         (userBranchId ? (branches.find(b => b.id === userBranchId)?.name) : null) ||
-        currentUser?.latestLocation;
+        (!isAdmin && rawLatestLocation && !isHoPlaceholder(rawLatestLocation) ? rawLatestLocation : null);
 
     const initialLocationSetRef = useRef(false);
 
@@ -275,7 +282,7 @@ export default function CustomerDataEntryPage() {
     const [managerName, setManagerName] = useState<string>('');
     const [consultantOptions, setConsultantOptions] = useState<Array<{ name: string; branch?: string }>>([]);
     const [isEmployeeDropdownOpen, setIsEmployeeDropdownOpen] = useState(false);
-    const [entryLocation, setEntryLocation] = useState(userBranchName || (isAuthInitialized ? (branches[0]?.name || 'HO') : ''));
+    const [entryLocation, setEntryLocation] = useState(userBranchName || '');
     const [employees, setEmployees] = useState<string[]>(['Surchand Singh', 'Sharju Thoudam', 'Tomas', 'Branch Manager', 'Branch Executive']);
     const [dropdownPosition, setDropdownPosition] = useState<'bottom' | 'top'>('bottom');
     const employeeDropdownRef = useRef<HTMLDivElement>(null);
@@ -317,18 +324,28 @@ export default function CustomerDataEntryPage() {
         return clean;
     };
 
-    // Initialize or lock branch location (wait for auth hydration before falling back to branches[0])
+    // Initialize or lock branch location for branch-scoped accounts only.
+    // Multi-branch Admins must explicitly select a branch (never auto-filled with 'HO').
     useEffect(() => {
         if (!initialLocationSetRef.current) {
             if (userBranchName) {
                 setEntryLocation(userBranchName);
                 initialLocationSetRef.current = true;
-            } else if (isAuthInitialized && branches.length > 0 && (!entryLocation || entryLocation === 'HO')) {
-                setEntryLocation(branches[0].name);
+            } else if (isAuthInitialized) {
+                if (isHoPlaceholder(entryLocation)) {
+                    setEntryLocation('');
+                }
                 initialLocationSetRef.current = true;
             }
         }
-    }, [userBranchName, isAuthInitialized, branches, entryLocation]);
+    }, [userBranchName, isAuthInitialized, entryLocation]);
+
+    const hasValidBranch = useMemo(() => {
+        const clean = entryLocation.trim();
+        if (!clean || isHoPlaceholder(clean)) return false;
+        if (branches.length === 0) return true;
+        return branches.some(b => b.name.toLowerCase().trim() === clean.toLowerCase());
+    }, [entryLocation, branches]);
 
     // For non-admin users with an assigned branch, enforce their branch
     useEffect(() => {
@@ -1698,6 +1715,10 @@ export default function CustomerDataEntryPage() {
 
     const handlePanLookup = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (!hasValidBranch) {
+            setError('Please select a branch before proceeding.');
+            return;
+        }
         if (!panNumber || panNumber.length < 10) {
             if (isLocalhostPreview) {
                 setError('');
@@ -2067,7 +2088,7 @@ export default function CustomerDataEntryPage() {
             birthday: isForex ? null : (birthday || null),
             anniversary: isForex ? null : (anniversary || null),
             entry_person_name: author,
-            entry_location: entryLocation,
+            entry_location: isHoPlaceholder(entryLocation) ? 'Guwahati' : entryLocation.trim(),
             consultant_name: consultantName.trim() || null,
             manager_name: managerName.trim() || null,
             channel_partner: channelPartner.trim() || null,
@@ -2746,6 +2767,12 @@ export default function CustomerDataEntryPage() {
             return;
         }
 
+        if (!hasValidBranch) {
+            setError('Please select a valid operating branch before submitting.');
+            setStep(1);
+            return;
+        }
+
         if (!isLocalhostPreview) {
             // Final validation
             if (!customerName.trim()) { setError('Please enter Customer Name.'); setActiveSectionIndex(0); return; }
@@ -2973,8 +3000,8 @@ export default function CustomerDataEntryPage() {
                                             </div>
                                         </div>
                                         <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1 text-caption-1-semibold ring-1 ring-white/20">
-                                            <span className="size-1.5 rounded-full bg-brand-gold" />
-                                            <span>{entryLocation}</span>
+                                            <span className={cx("size-1.5 rounded-full", hasValidBranch ? "bg-brand-gold" : "bg-white/50")} />
+                                            <span>{hasValidBranch ? entryLocation : 'Select branch'}</span>
                                         </span>
                                     </div>
 
@@ -2982,9 +3009,12 @@ export default function CustomerDataEntryPage() {
                                     <div className="p-6 space-y-5">
                                         <Field
                                             label="Branch"
+                                            required
                                             trailing={
                                                 !isAdmin && Boolean(userBranchName) ? (
                                                     <Chip variant="caption" color="lime">Assigned</Chip>
+                                                ) : !hasValidBranch ? (
+                                                    <Chip variant="caption" color="yellow">Required</Chip>
                                                 ) : null
                                             }
                                         >
@@ -3056,15 +3086,17 @@ export default function CustomerDataEntryPage() {
                                             type="submit"
                                             variant="primary"
                                             size="large"
-                                            disabled={isLoading || (!isLocalhostPreview && panNumber.length < 10)}
+                                            disabled={isLoading || !hasValidBranch || (!isLocalhostPreview && panNumber.length < 10)}
                                             trailingIcon={isLoading ? undefined : RiArrowRightLine}
                                             className="w-full"
                                         >
                                             {isLoading
                                                 ? <SpinnerGlyph size="sm" className="text-current" />
-                                                : isLocalhostPreview && panNumber.length < 10
-                                                    ? 'Continue (Localhost Preview)'
-                                                    : 'Verify PAN'}
+                                                : !hasValidBranch
+                                                    ? 'Select Branch to Continue'
+                                                    : isLocalhostPreview && panNumber.length < 10
+                                                        ? 'Continue (Localhost Preview)'
+                                                        : 'Verify PAN'}
                                         </Button>
                                     </div>
                                 </div>
