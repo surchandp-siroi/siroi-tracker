@@ -238,6 +238,9 @@ export function resolveUserDisplay(
     ? userProfile.displayName
     : email.split('@')[0] || 'User';
   let firstName = rawName.split(' ')[0] || rawName;
+  if (firstName && firstName === firstName.toLowerCase()) {
+    firstName = firstName.charAt(0).toUpperCase() + firstName.slice(1);
+  }
   if (firstName.toLowerCase().startsWith('sharju')) firstName = 'Sharju';
 
   return {
@@ -313,13 +316,13 @@ const getStoredPerspective = (): PerspectiveRole => {
   return 'admin';
 };
 
-const getStoredActiveUserEmail = (): string => {
-  if (typeof window === 'undefined') return 'sharjuthoudam@siroiforex.com';
+const getStoredActiveUserEmail = (): string | null => {
+  if (typeof window === 'undefined') return null;
   try {
     const saved = localStorage.getItem('siroi_active_user_email');
-    if (saved) return saved;
+    if (saved) return saved.toLowerCase().trim();
   } catch {}
-  return 'sharjuthoudam@siroiforex.com';
+  return null;
 };
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -488,9 +491,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       );
 
       const defaultPerspective: PerspectiveRole = profile.role === 'admin' ? 'admin' : profile.role === 'manager' ? 'manager' : 'branch';
+      const normalizedEmail = (profile.email || '').toLowerCase().trim() || null;
       if (typeof window !== 'undefined') {
         try {
           localStorage.setItem('siroi_active_perspective', defaultPerspective);
+          if (normalizedEmail) {
+            localStorage.setItem('siroi_active_user_email', normalizedEmail);
+          }
         } catch {}
       }
 
@@ -501,6 +508,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
         isInitialized: true,
         activePerspective: defaultPerspective,
+        activeUserEmail: normalizedEmail,
       });
       setTimeout(() => { isLoginInProgress = false; }, 1500);
     } catch (error: any) {
@@ -613,9 +621,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       console.log("[Auth] syncUserProfile completed successfully.");
 
       const defaultPerspective: PerspectiveRole = profile.role === 'admin' ? 'admin' : profile.role === 'manager' ? 'manager' : 'branch';
+      const normalizedEmail = (profile.email || '').toLowerCase().trim() || null;
       if (typeof window !== 'undefined') {
         try {
           localStorage.setItem('siroi_active_perspective', defaultPerspective);
+          if (normalizedEmail) {
+            localStorage.setItem('siroi_active_user_email', normalizedEmail);
+          }
         } catch {}
       }
 
@@ -627,6 +639,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
         isInitialized: true,
         activePerspective: defaultPerspective,
+        activeUserEmail: normalizedEmail,
       });
       setTimeout(() => { isLoginInProgress = false; }, 1500);
       console.log("[Auth] verifyOtpLogin successfully finished.");
@@ -641,7 +654,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   updateProfile: async (displayName, avatarSeed) => {
     const { user, authorizedUsers, activeUserEmail } = get();
     try {
-      const email = (activeUserEmail || user?.email || 'sharjuthoudam@siroiforex.com').toLowerCase().trim();
+      const email = (user?.email || activeUserEmail || '').toLowerCase().trim();
       if (typeof window !== 'undefined') {
         localStorage.setItem(`siroi_avatar_seed_${email}`, avatarSeed);
         localStorage.setItem('siroi_avatar_seed_current', avatarSeed);
@@ -735,7 +748,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             "Profile sync timeout during init."
           );
           useSessionStore.getState().updateActivity();
-          set({ user: profile, supabaseUser: session.user, isInitialized: true });
+          const normalizedEmail = (profile.email || '').toLowerCase().trim() || null;
+          if (typeof window !== 'undefined' && normalizedEmail) {
+            try {
+              localStorage.setItem('siroi_active_user_email', normalizedEmail);
+            } catch {}
+          }
+          set({ user: profile, supabaseUser: session.user, activeUserEmail: normalizedEmail, isInitialized: true });
         } catch (err) {
           console.warn("Auth sync error:", err);
           set((state) => ({
@@ -745,7 +764,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           }));
         }
       } else {
-        set({ user: null, supabaseUser: null, isInitialized: true });
+        set({ user: null, supabaseUser: null, activeUserEmail: null, isInitialized: true });
       }
     };
 

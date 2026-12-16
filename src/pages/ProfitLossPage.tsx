@@ -1,59 +1,69 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { supabase } from '@/lib/supabase';
-import { useAuthStore } from '@/store/useAuthStore';
-import { useDataStore } from '@/store/useDataStore';
-import { Button, Input } from '@/components/ui';
-import { 
-  Building2, 
-  TrendingUp, 
-  TrendingDown, 
-  DollarSign, 
-  Calendar, 
-  ChevronLeft, 
-  ChevronRight, 
-  Plus, 
-  Download, 
-  RefreshCw, 
-  Search, 
-  Trash2, 
-  Edit, 
-  ArrowDownLeft, 
-  ArrowUpRight, 
-  PieChart, 
-  Layers, 
-  ShieldAlert, 
-  CheckCircle2, 
-  AlertCircle,
-  FileSpreadsheet,
-  Wallet,
-  Receipt,
-  Landmark,
-  ShieldCheck,
-  Scale
-} from 'lucide-react';
-import * as XLSX from 'xlsx';
-import { StatCards, type Stat } from '@/components/application/dashboard/stat-cards';
-import { LineChartCard } from '@/components/application/dashboard/line-chart-card';
-import { EarningsChartCard } from '@/components/application/dashboard/earnings-chart-card';
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Focusable } from "react-aria-components";
+import * as XLSX from "xlsx";
 import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip as RechartsTooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  RiAddLine,
   RiArrowDownCircleFill,
+  RiArrowLeftDownLine,
+  RiArrowLeftSLine,
+  RiArrowRightSLine,
+  RiArrowRightUpLine,
+  RiBarChartGroupedLine,
   RiBuilding2Fill,
+  RiCheckLine,
+  RiCloseLine,
   RiCoinsFill,
+  RiDeleteBinLine,
+  RiDownload2Line,
+  RiEditLine,
+  RiFileList3Line,
+  RiPieChartLine,
+  RiRefreshLine,
   RiScales3Line,
-} from '@remixicon/react';
-import { 
-  AddFinancialEntryDialog, 
-  BRANCH_NAMES, 
-  INCOME_CATEGORIES, 
-  EXPENSE_CATEGORIES 
-} from '@/components/AddFinancialEntryDialog';
+  RiShieldKeyholeLine,
+  RiStackLine,
+} from "@remixicon/react";
+import { supabase } from "@/lib/supabase";
+import { useAuthStore } from "@/store/useAuthStore";
+import { useDataStore } from "@/store/useDataStore";
+import { Avatar } from "@/components/base/avatar/avatar";
+import { Chip } from "@/components/base/badges/chip";
+import { Button } from "@/components/base/buttons/button";
+import { IconButton } from "@/components/base/buttons/icon-button";
+import { ProgressTrack } from "@/components/base/progress/progress";
+import { SearchField } from "@/components/base/search-field/search-field";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@/components/base/segmented-control/segmented-control";
+import { Select, SelectItem } from "@/components/base/select/select";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
+import { toast } from "@/components/base/toast/toast";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+import { StatCards, type Stat } from "@/components/application/dashboard/stat-cards";
+import {
+  AddFinancialEntryDialog,
+  INCOME_CATEGORIES,
+} from "@/components/AddFinancialEntryDialog";
+import { cx } from "@/utils/cx";
 
 export interface FinancialRecord {
   id: string;
   branch_name: string;
   month_year: string;
   entry_date: string;
-  entry_type: 'income' | 'expense';
+  entry_type: "income" | "expense";
   category: string;
   sub_category?: string;
   amount: number;
@@ -64,27 +74,74 @@ export interface FinancialRecord {
 }
 
 export const DISPLAY_BRANCHES = [
-  { id: 'Guwahati', name: 'Guwahati', displayName: 'Guwahati Branch', state: 'Assam' },
-  { id: 'Imphal', name: 'Imphal', displayName: 'Imphal / Manipur Branch', state: 'Manipur' },
-  { id: 'Itanagar', name: 'Itanagar', displayName: 'Itanagar Branch', state: 'Arunachal Pradesh' },
-  { id: 'Nagaland & Mizoram', name: 'Nagaland & Mizoram', displayName: 'Nagaland & Mizoram Branch', state: 'Nagaland/Mizoram' },
-  { id: 'HO', name: 'HO', displayName: 'Head Office (HO)', state: 'Corporate' }
+  { id: "Guwahati", name: "Guwahati", displayName: "Guwahati Branch", state: "Assam" },
+  { id: "Imphal", name: "Imphal", displayName: "Imphal / Manipur Branch", state: "Manipur" },
+  { id: "Itanagar", name: "Itanagar", displayName: "Itanagar Branch", state: "Arunachal Pradesh" },
+  {
+    id: "Nagaland & Mizoram",
+    name: "Nagaland & Mizoram",
+    displayName: "Nagaland & Mizoram Branch",
+    state: "Nagaland / Mizoram",
+  },
+  { id: "HO", name: "HO", displayName: "Head Office (HO)", state: "Corporate" },
 ];
 
+type TabId = "matrix" | "deepdive" | "ledger" | "analytics";
+type LedgerTypeFilter = "all" | "income" | "expense";
+
+const BRANCH_AVATAR_COLORS: Record<string, "blue" | "lime" | "pink" | "neutral"> = {
+  Guwahati: "pink",
+  Imphal: "blue",
+  Itanagar: "lime",
+  "Nagaland & Mizoram": "neutral",
+  HO: "blue",
+};
+
 const normalizeBranchName = (raw?: string): string => {
-  if (!raw) return 'Guwahati';
+  if (!raw) return "Guwahati";
   const clean = raw.toLowerCase().trim();
-  if (clean.includes('imphal') || clean.includes('manipur')) return 'Imphal';
-  if (clean.includes('itanagar') || clean.includes('arunachal')) return 'Itanagar';
-  if (clean.includes('nagaland') || clean.includes('mizoram') || clean.includes('dimapur') || clean.includes('aizawl')) return 'Nagaland & Mizoram';
-  if (clean === 'ho' || clean.includes('head office')) return 'HO';
-  return 'Guwahati';
+  if (clean.includes("imphal") || clean.includes("manipur")) return "Imphal";
+  if (clean.includes("itanagar") || clean.includes("arunachal")) return "Itanagar";
+  if (
+    clean.includes("nagaland") ||
+    clean.includes("mizoram") ||
+    clean.includes("dimapur") ||
+    clean.includes("aizawl")
+  ) {
+    return "Nagaland & Mizoram";
+  }
+  if (clean === "ho" || clean.includes("head office")) return "HO";
+  return "Guwahati";
 };
 
 const formatInr = (val?: number | string | null) => {
-  if (val === null || val === undefined || isNaN(Number(val))) return '₹0.00';
+  if (val === null || val === undefined || isNaN(Number(val))) return "₹0.00";
   const num = Number(val);
-  return '₹' + num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const absFormatted = Math.abs(num).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return `${num < 0 ? "-" : ""}₹${absFormatted}`;
+};
+
+const formatCompactAxisInr = (val: number) => {
+  const abs = Math.abs(val);
+  const sign = val < 0 ? "-" : "";
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(1)}Cr`;
+  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(1)}L`;
+  if (abs >= 1e3) return `${sign}₹${Math.round(abs / 1e3)}K`;
+  return `${sign}₹${Math.round(abs)}`;
+};
+
+const getBranchInitials = (name: string) => {
+  const words = name
+    .replace(/&/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length === 0) return "BR";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[words.length - 1][0]}`.toUpperCase();
 };
 
 export default function ProfitLossPage() {
@@ -93,60 +150,60 @@ export default function ProfitLossPage() {
 
   // Strict Access Guard for Sharju & Surchand (plus Developer Tomas & Executive)
   const isAuthorized = useMemo(() => {
-    const email = user?.email?.toLowerCase().trim() || '';
+    const email = user?.email?.toLowerCase().trim() || "";
     const authorizedEmails = [
-      'sharjuthoudam@siroiforex.com',
-      'surchanddsingh@siroiforex.com',
-      'tomas@siroiforex.com',
-      'executive@siroiforex.com'
+      "sharjuthoudam@siroiforex.com",
+      "surchanddsingh@siroiforex.com",
+      "tomas@siroiforex.com",
+      "executive@siroiforex.com",
     ];
-    return authorizedEmails.includes(email) || user?.role === 'admin';
+    return authorizedEmails.includes(email) || user?.role === "admin";
   }, [user]);
 
-  // Current Month State (YYYY-MM)
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => {
+  const currentMonthKey = useMemo(() => {
     const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  }, []);
 
-  const [activeTab, setActiveTab] = useState<'matrix' | 'deepdive' | 'ledger' | 'analytics'>('matrix');
-  const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>('all');
-  const [deepDiveBranch, setDeepDiveBranch] = useState<string>('Guwahati');
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+  const [activeTab, setActiveTab] = useState<TabId>("matrix");
+  const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>("all");
+  const [deepDiveBranch, setDeepDiveBranch] = useState<string>("Guwahati");
 
   // Database Records & State
   const [records, setRecords] = useState<FinancialRecord[]>([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [ledgerTypeFilter, setLedgerTypeFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [searchQuery, setSearchQuery] = useState("");
+  const [ledgerTypeFilter, setLedgerTypeFilter] = useState<LedgerTypeFilter>("all");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Dialog State
   const [isEntryDialogOpen, setIsEntryDialogOpen] = useState(false);
-  const [dialogEntryType, setDialogEntryType] = useState<'income' | 'expense'>('income');
-  const [dialogBranch, setDialogBranch] = useState<string>('Guwahati');
+  const [dialogEntryType, setDialogEntryType] = useState<"income" | "expense">("income");
+  const [dialogBranch, setDialogBranch] = useState<string>("Guwahati");
   const [editingRecord, setEditingRecord] = useState<FinancialRecord | null>(null);
 
-  // Month Navigation
   const handlePrevMonth = () => {
-    const [year, month] = selectedMonth.split('-').map(Number);
+    const [year, month] = selectedMonth.split("-").map(Number);
     const d = new Date(year, month - 2, 1);
-    setSelectedMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    setSelectedMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   };
 
   const handleNextMonth = () => {
-    const [year, month] = selectedMonth.split('-').map(Number);
+    const [year, month] = selectedMonth.split("-").map(Number);
     const d = new Date(year, month, 1);
-    setSelectedMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    setSelectedMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
   };
 
   const handleCurrentMonth = () => {
-    const now = new Date();
-    setSelectedMonth(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
+    setSelectedMonth(currentMonthKey);
   };
 
   const formattedMonthLabel = useMemo(() => {
-    const [year, month] = selectedMonth.split('-').map(Number);
+    const [year, month] = selectedMonth.split("-").map(Number);
     const d = new Date(year, month - 1, 1);
-    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    return d.toLocaleDateString("en-US", { month: "long", year: "numeric" });
   }, [selectedMonth]);
 
   // Fetch Financial Records from Supabase
@@ -154,15 +211,19 @@ export default function ProfitLossPage() {
     setIsLoading(true);
     try {
       const { data, error } = await supabase
-        .from('branch_financial_records')
-        .select('*')
-        .eq('month_year', selectedMonth)
-        .order('entry_date', { ascending: false });
+        .from("branch_financial_records")
+        .select("*")
+        .eq("month_year", selectedMonth)
+        .order("entry_date", { ascending: false });
 
       if (error) throw error;
       setRecords((data as FinancialRecord[]) || []);
     } catch (err: any) {
-      console.error('Failed to load financial records:', err);
+      console.error("Failed to load financial records:", err);
+      toast.error("Could not load P&L records", {
+        id: "pnl-fetch-error",
+        description: err?.message || "Please try refreshing.",
+      });
     } finally {
       setIsLoading(false);
     }
@@ -170,42 +231,42 @@ export default function ProfitLossPage() {
 
   useEffect(() => {
     if (isAuthorized) {
-      fetchRecords();
+      void fetchRecords();
     }
   }, [isAuthorized, fetchRecords]);
 
-  // Real-time Loan Income (by incomeRecordedDate) & Consultant Payouts (by settlementDate) — both Net after 2% TDS
+  // Real-time Loan Income (by incomeRecordedDate) & Consultant Payouts (by settlementDate) — Net after 2% TDS
   const autoPayoutFinancials = useMemo(() => {
     const loanIncome: Record<string, number> = {
       Guwahati: 0,
       Imphal: 0,
       Itanagar: 0,
-      'Nagaland & Mizoram': 0,
-      HO: 0
+      "Nagaland & Mizoram": 0,
+      HO: 0,
     };
     const consultantPayouts: Record<string, number> = {
       Guwahati: 0,
       Imphal: 0,
       Itanagar: 0,
-      'Nagaland & Mizoram': 0,
-      HO: 0
+      "Nagaland & Mizoram": 0,
+      HO: 0,
     };
 
     entries
-      .filter(entry => !entry.recordType || entry.recordType === 'achievement')
-      .forEach(entry => {
-        (entry.items || []).forEach(item => {
+      .filter((entry) => !entry.recordType || entry.recordType === "achievement")
+      .forEach((entry) => {
+        (entry.items || []).forEach((item) => {
           const disb = Number(item.disbursedAmount) || 0;
           if (disb <= 0) return;
 
           const rawBranch =
             item.branchLocation ||
-            branches.find(b => b.id === entry.branchId)?.name ||
-            'Guwahati';
+            branches.find((b) => b.id === entry.branchId)?.name ||
+            "Guwahati";
           const bName = normalizeBranchName(rawBranch);
 
           // 1. Siroi Loan Income: booked strictly in the month of `incomeRecordedDate` (Net after 2% TDS)
-          const incomeDate = (item.incomeRecordedDate || '').trim();
+          const incomeDate = (item.incomeRecordedDate || "").trim();
           const payoutPct = Number(item.payoutPercentage) || 0;
           if (incomeDate && incomeDate.startsWith(selectedMonth) && payoutPct > 0) {
             const netLoanIncome = Math.round(disb * (payoutPct / 100) * 0.98 * 100) / 100;
@@ -214,11 +275,11 @@ export default function ProfitLossPage() {
 
           // 2. Consultant Payout Expense: booked strictly in the month of `settlementDate` when Settled (Net after 2% TDS)
           const hasConsultant = Boolean(item.consultantName?.trim() || item.consultantEmail?.trim());
-          const payoutDate = (item.settlementDate || '').trim();
+          const payoutDate = (item.settlementDate || "").trim();
           const commPct = Number(item.commissionPercentage) || 0;
           if (
             hasConsultant &&
-            item.settlementStatus === 'Settled' &&
+            item.settlementStatus === "Settled" &&
             payoutDate &&
             payoutDate.startsWith(selectedMonth) &&
             commPct > 0
@@ -234,24 +295,23 @@ export default function ProfitLossPage() {
 
   // Aggregate P&L Matrix per branch
   const branchPnlMatrix = useMemo(() => {
-    return DISPLAY_BRANCHES.map(branch => {
-      const branchRecords = records.filter(r => normalizeBranchName(r.branch_name) === branch.id);
+    return DISPLAY_BRANCHES.map((branch) => {
+      const branchRecords = records.filter((r) => normalizeBranchName(r.branch_name) === branch.id);
 
-      // 7 Income Categories
       const incomeStreams: Record<string, number> = {
         Forex: 0,
         Loans: 0,
         Insurance: 0,
         Wealth: 0,
-        'Professional Services': 0,
+        "Professional Services": 0,
         Advisory: 0,
-        Other: 0
+        Other: 0,
       };
 
       branchRecords
-        .filter(r => r.entry_type === 'income')
-        .forEach(r => {
-          const cat = r.category in incomeStreams ? r.category : 'Other';
+        .filter((r) => r.entry_type === "income")
+        .forEach((r) => {
+          const cat = r.category in incomeStreams ? r.category : "Other";
           incomeStreams[cat] += Number(r.amount) || 0;
         });
 
@@ -261,30 +321,27 @@ export default function ProfitLossPage() {
 
       const totalIncome = Object.values(incomeStreams).reduce((a, b) => a + b, 0);
 
-      // Expenses
       let operatingExpenses = 0;
       let miscellaneousExpenses = 0;
       let manualConsultantPayouts = 0;
 
       branchRecords
-        .filter(r => r.entry_type === 'expense')
-        .forEach(r => {
+        .filter((r) => r.entry_type === "expense")
+        .forEach((r) => {
           const amt = Number(r.amount) || 0;
-          if (r.category === 'Operating Expenses') {
+          if (r.category === "Operating Expenses") {
             operatingExpenses += amt;
-          } else if (r.category === 'Miscellaneous Expenses') {
+          } else if (r.category === "Miscellaneous Expenses") {
             miscellaneousExpenses += amt;
-          } else if (r.category === 'Consultant Commission') {
+          } else if (r.category === "Consultant Commission") {
             manualConsultantPayouts += amt;
           } else {
             operatingExpenses += amt;
           }
         });
 
-      // Total Consultant Commission = Auto settled (by Payout Date, net 2% TDS) + Manual records
       const autoPayout = autoPayoutFinancials.consultantPayouts[branch.id] || 0;
       const consultantPayout = autoPayout + manualConsultantPayouts;
-
       const totalExpenses = operatingExpenses + miscellaneousExpenses + consultantPayout;
       const netProfit = totalIncome - totalExpenses;
       const profitMargin = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
@@ -302,19 +359,25 @@ export default function ProfitLossPage() {
         manualConsultantPayout: manualConsultantPayouts,
         totalExpenses,
         netProfit,
-        profitMargin
+        profitMargin,
       };
     });
   }, [records, autoPayoutFinancials]);
 
-  // Overall Company Totals
-  const companySummary = useMemo(() => {
+  // Scoped branches for matrix & analytics
+  const displayedBranchRows = useMemo(() => {
+    if (selectedBranchFilter === "all") return branchPnlMatrix;
+    return branchPnlMatrix.filter((b) => b.id === selectedBranchFilter);
+  }, [branchPnlMatrix, selectedBranchFilter]);
+
+  // Scoped Summary (respects Scope dropdown cleanly!)
+  const scopedSummary = useMemo(() => {
     let totalIncome = 0;
     let totalOperating = 0;
     let totalMisc = 0;
     let totalConsultant = 0;
 
-    branchPnlMatrix.forEach(b => {
+    displayedBranchRows.forEach((b) => {
       totalIncome += b.totalIncome;
       totalOperating += b.operatingExpenses;
       totalMisc += b.miscellaneousExpenses;
@@ -332,18 +395,59 @@ export default function ProfitLossPage() {
       totalConsultant,
       totalExpenses,
       netProfit,
-      profitMargin
+      profitMargin,
+    };
+  }, [displayedBranchRows]);
+
+  // Consolidated company totals (used for Excel export totals)
+  const companySummary = useMemo(() => {
+    let totalIncome = 0;
+    let totalOperating = 0;
+    let totalMisc = 0;
+    let totalConsultant = 0;
+
+    branchPnlMatrix.forEach((b) => {
+      totalIncome += b.totalIncome;
+      totalOperating += b.operatingExpenses;
+      totalMisc += b.miscellaneousExpenses;
+      totalConsultant += b.consultantPayout;
+    });
+
+    const totalExpenses = totalOperating + totalMisc + totalConsultant;
+    const netProfit = totalIncome - totalExpenses;
+    const profitMargin = totalIncome > 0 ? (netProfit / totalIncome) * 100 : 0;
+
+    return {
+      totalIncome,
+      totalOperating,
+      totalMisc,
+      totalConsultant,
+      totalExpenses,
+      netProfit,
+      profitMargin,
     };
   }, [branchPnlMatrix]);
 
-  // Performance analytics: highest income/profit branches and relative rankings for horizontal chart
+  // Consolidated income streams for Analytics tab
+  const consolidatedIncomeStreams = useMemo(() => {
+    return INCOME_CATEGORIES.map((cat) => {
+      const amount = displayedBranchRows.reduce(
+        (sum, b) => sum + (b.incomeStreams[cat.id] || 0),
+        0,
+      );
+      const pct = scopedSummary.totalIncome > 0 ? (amount / scopedSummary.totalIncome) * 100 : 0;
+      return { ...cat, amount, pct };
+    }).sort((a, b) => b.amount - a.amount);
+  }, [displayedBranchRows, scopedSummary.totalIncome]);
+
+  // Performance rankings
   const performanceTags = useMemo(() => {
-    let highestIncomeId = '';
+    let highestIncomeId = "";
     let highestIncomeVal = 0;
-    let highestProfitId = '';
+    let highestProfitId = "";
     let highestProfitVal = -Infinity;
 
-    branchPnlMatrix.forEach(b => {
+    branchPnlMatrix.forEach((b) => {
       if (b.totalIncome > highestIncomeVal && b.totalIncome > 0) {
         highestIncomeVal = b.totalIncome;
         highestIncomeId = b.id;
@@ -355,131 +459,171 @@ export default function ProfitLossPage() {
     });
 
     const maxAbsNetProfit = Math.max(
-      ...branchPnlMatrix.map(b => Math.abs(b.netProfit)),
-      1
+      ...displayedBranchRows.map((b) => Math.abs(b.netProfit)),
+      1,
     );
-
-    const rankedBranches = [...branchPnlMatrix].sort((a, b) => b.netProfit - a.netProfit);
+    const rankedBranches = [...displayedBranchRows].sort((a, b) => b.netProfit - a.netProfit);
 
     return {
       highestIncomeId,
       highestProfitId,
       maxAbsNetProfit,
-      rankedBranches
+      rankedBranches,
     };
-  }, [branchPnlMatrix]);
+  }, [branchPnlMatrix, displayedBranchRows]);
 
-  // Filtered branches for display based on branch filter
-  const displayedBranchRows = useMemo(() => {
-    if (selectedBranchFilter === 'all') return branchPnlMatrix;
-    return branchPnlMatrix.filter(b => b.id === selectedBranchFilter);
-  }, [branchPnlMatrix, selectedBranchFilter]);
-
-  // Selected Branch Deep Dive Data
   const currentDeepDiveData = useMemo(() => {
-    return branchPnlMatrix.find(b => b.id === deepDiveBranch) || branchPnlMatrix[0];
+    return branchPnlMatrix.find((b) => b.id === deepDiveBranch) || branchPnlMatrix[0];
   }, [branchPnlMatrix, deepDiveBranch]);
 
-  // Filtered Ledger Records
+  const scopedLedgerRecords = useMemo(() => {
+    if (selectedBranchFilter === "all") return records;
+    return records.filter((r) => normalizeBranchName(r.branch_name) === selectedBranchFilter);
+  }, [records, selectedBranchFilter]);
+
   const filteredLedgerRecords = useMemo(() => {
-    return records.filter(r => {
-      if (ledgerTypeFilter !== 'all' && r.entry_type !== ledgerTypeFilter) return false;
-      if (selectedBranchFilter !== 'all' && normalizeBranchName(r.branch_name) !== selectedBranchFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchDesc = (r.description || '').toLowerCase().includes(q);
-        const matchCat = (r.category || '').toLowerCase().includes(q);
-        const matchSub = (r.sub_category || '').toLowerCase().includes(q);
-        const matchRef = (r.voucher_ref || '').toLowerCase().includes(q);
-        const matchBranch = (r.branch_name || '').toLowerCase().includes(q);
-        return matchDesc || matchCat || matchSub || matchRef || matchBranch;
-      }
-      return true;
+    const q = searchQuery.trim().toLowerCase();
+    return scopedLedgerRecords.filter((r) => {
+      if (ledgerTypeFilter !== "all" && r.entry_type !== ledgerTypeFilter) return false;
+      if (!q) return true;
+      return (
+        (r.description || "").toLowerCase().includes(q) ||
+        (r.category || "").toLowerCase().includes(q) ||
+        (r.sub_category || "").toLowerCase().includes(q) ||
+        (r.voucher_ref || "").toLowerCase().includes(q) ||
+        (r.branch_name || "").toLowerCase().includes(q)
+      );
     });
-  }, [records, ledgerTypeFilter, selectedBranchFilter, searchQuery]);
+  }, [scopedLedgerRecords, ledgerTypeFilter, searchQuery]);
+
+  const ledgerCounts = useMemo(() => {
+    let income = 0;
+    let expense = 0;
+    scopedLedgerRecords.forEach((r) => {
+      if (r.entry_type === "income") income += 1;
+      else expense += 1;
+    });
+    return { all: scopedLedgerRecords.length, income, expense };
+  }, [scopedLedgerRecords]);
+
+  // Analytics Recharts data
+  const chartData = useMemo(() => {
+    return displayedBranchRows.map((b) => ({
+      name: b.id === "Nagaland & Mizoram" ? "Naga & Mizo" : b.name,
+      fullName: b.displayName,
+      income: Math.round(b.totalIncome),
+      expenses: Math.round(b.totalExpenses),
+      netProfit: Math.round(b.netProfit),
+    }));
+  }, [displayedBranchRows]);
+
+  const openEntryDialog = (
+    type: "income" | "expense",
+    branchName?: string,
+    record: FinancialRecord | null = null,
+  ) => {
+    setDialogEntryType(type);
+    setDialogBranch(
+      branchName || (selectedBranchFilter !== "all" ? selectedBranchFilter : "Guwahati"),
+    );
+    setEditingRecord(record);
+    setIsEntryDialogOpen(true);
+  };
 
   // Delete Record Handler
   const handleDeleteRecord = async (id: string) => {
-    if (!window.confirm('Are you sure you want to delete this financial record?')) return;
+    setDeletingId(id);
     try {
-      const { error } = await supabase.from('branch_financial_records').delete().eq('id', id);
+      const { error } = await supabase.from("branch_financial_records").delete().eq("id", id);
       if (error) throw error;
-      setRecords(prev => prev.filter(r => r.id !== id));
+      setRecords((prev) => prev.filter((r) => r.id !== id));
+      setConfirmDeleteId(null);
+      toast.success("Voucher deleted");
     } catch (err: any) {
-      alert('Failed to delete entry: ' + (err.message || 'Unknown error'));
+      toast.error("Failed to delete entry", {
+        id: "pnl-delete-error",
+        description: err?.message || "Unknown error",
+      });
+    } finally {
+      setDeletingId(null);
     }
   };
 
   // Export P&L Report to Excel
   const handleExportExcel = () => {
-    const summaryRows = branchPnlMatrix.map(b => ({
-      'Branch': b.displayName,
-      'Forex Income': b.incomeStreams.Forex,
-      'Loan Business Income': b.incomeStreams.Loans,
-      'Insurance Income': b.incomeStreams.Insurance,
-      'Wealth Income': b.incomeStreams.Wealth,
-      'Professional Services Income': b.incomeStreams['Professional Services'],
-      'Advisory Income': b.incomeStreams.Advisory,
-      'Other Income': b.incomeStreams.Other,
-      'TOTAL INCOME': b.totalIncome,
-      'Operating Expenses': b.operatingExpenses,
-      'Consultant Commission': b.consultantPayout,
-      'Miscellaneous Expenses': b.miscellaneousExpenses,
-      'TOTAL EXPENSES': b.totalExpenses,
-      'NET PROFIT / (LOSS)': b.netProfit,
-      'PROFIT MARGIN (%)': Number(b.profitMargin.toFixed(2))
+    const summaryRows = branchPnlMatrix.map((b) => ({
+      Branch: b.displayName,
+      "Forex Income": b.incomeStreams.Forex,
+      "Loan Business Income": b.incomeStreams.Loans,
+      "Insurance Income": b.incomeStreams.Insurance,
+      "Wealth Income": b.incomeStreams.Wealth,
+      "Professional Services Income": b.incomeStreams["Professional Services"],
+      "Advisory Income": b.incomeStreams.Advisory,
+      "Other Income": b.incomeStreams.Other,
+      "TOTAL INCOME": b.totalIncome,
+      "Operating Expenses": b.operatingExpenses,
+      "Consultant Commission": b.consultantPayout,
+      "Miscellaneous Expenses": b.miscellaneousExpenses,
+      "TOTAL EXPENSES": b.totalExpenses,
+      "NET PROFIT / (LOSS)": b.netProfit,
+      "PROFIT MARGIN (%)": Number(b.profitMargin.toFixed(2)),
     }));
 
     summaryRows.push({
-      'Branch': 'TOTAL (ALL BRANCHES)',
-      'Forex Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Forex, 0),
-      'Loan Business Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Loans, 0),
-      'Insurance Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Insurance, 0),
-      'Wealth Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Wealth, 0),
-      'Professional Services Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams['Professional Services'], 0),
-      'Advisory Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Advisory, 0),
-      'Other Income': branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Other, 0),
-      'TOTAL INCOME': companySummary.totalIncome,
-      'Operating Expenses': companySummary.totalOperating,
-      'Consultant Commission': companySummary.totalConsultant,
-      'Miscellaneous Expenses': companySummary.totalMisc,
-      'TOTAL EXPENSES': companySummary.totalExpenses,
-      'NET PROFIT / (LOSS)': companySummary.netProfit,
-      'PROFIT MARGIN (%)': Number(companySummary.profitMargin.toFixed(2))
+      Branch: "TOTAL (ALL BRANCHES)",
+      "Forex Income": branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Forex, 0),
+      "Loan Business Income": branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Loans, 0),
+      "Insurance Income": branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Insurance, 0),
+      "Wealth Income": branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Wealth, 0),
+      "Professional Services Income": branchPnlMatrix.reduce(
+        (s, b) => s + b.incomeStreams["Professional Services"],
+        0,
+      ),
+      "Advisory Income": branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Advisory, 0),
+      "Other Income": branchPnlMatrix.reduce((s, b) => s + b.incomeStreams.Other, 0),
+      "TOTAL INCOME": companySummary.totalIncome,
+      "Operating Expenses": companySummary.totalOperating,
+      "Consultant Commission": companySummary.totalConsultant,
+      "Miscellaneous Expenses": companySummary.totalMisc,
+      "TOTAL EXPENSES": companySummary.totalExpenses,
+      "NET PROFIT / (LOSS)": companySummary.netProfit,
+      "PROFIT MARGIN (%)": Number(companySummary.profitMargin.toFixed(2)),
     });
 
-    const ledgerRows = records.map(r => ({
-      'Date': r.entry_date,
-      'Branch': r.branch_name,
-      'Type': r.entry_type.toUpperCase(),
-      'Category': r.category,
-      'Sub Category': r.sub_category || '—',
-      'Amount (INR)': Number(r.amount),
-      'Description': r.description || '—',
-      'Voucher Ref': r.voucher_ref || '—',
-      'Recorded By': r.created_by || '—'
+    const ledgerRows = records.map((r) => ({
+      Date: r.entry_date,
+      Branch: r.branch_name,
+      Type: r.entry_type.toUpperCase(),
+      Category: r.category,
+      "Sub Category": r.sub_category || "—",
+      "Amount (INR)": Number(r.amount),
+      Description: r.description || "—",
+      "Voucher Ref": r.voucher_ref || "—",
+      "Recorded By": r.created_by || "—",
     }));
 
     const wb = XLSX.utils.book_new();
     const wsSummary = XLSX.utils.json_to_sheet(summaryRows);
     const wsLedger = XLSX.utils.json_to_sheet(ledgerRows);
 
-    XLSX.utils.book_append_sheet(wb, wsSummary, 'Branch P&L Summary');
-    XLSX.utils.book_append_sheet(wb, wsLedger, 'Voucher Ledger');
+    XLSX.utils.book_append_sheet(wb, wsSummary, "Branch P&L Summary");
+    XLSX.utils.book_append_sheet(wb, wsLedger, "Voucher Ledger");
 
     XLSX.writeFile(wb, `Siroi_Branch_PnL_${selectedMonth}.xlsx`);
+    toast.success(`Exported Siroi_Branch_PnL_${selectedMonth}.xlsx`);
   };
 
   // Access Denied Fallback
   if (!isAuthorized) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] p-6 text-center">
-        <div className="w-16 h-16 rounded-2xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 flex items-center justify-center mb-4 shadow-lg">
-          <ShieldAlert className="w-8 h-8" />
-        </div>
-        <h2 className="text-xl font-black text-slate-900 dark:text-white">Restricted Access</h2>
-        <p className="text-sm text-slate-500 dark:text-slate-400 mt-2 max-w-md">
-          The Financial Operations and Profit & Loss terminal is restricted to Sharju Thoudam and Surchand Singh.
+      <div className="mx-auto flex min-h-[60vh] max-w-md flex-col items-center justify-center gap-3 px-6 text-center">
+        <span className="flex size-14 items-center justify-center rounded-2xl bg-status-rose-background text-status-rose-text shadow-xs">
+          <RiShieldKeyholeLine className="size-7" aria-hidden />
+        </span>
+        <h2 className="text-title-2-semibold text-text-primary">Restricted Access</h2>
+        <p className="text-body-2-regular text-text-secondary">
+          The Financial Operations and Profit &amp; Loss terminal is restricted to authorized
+          administrators.
         </p>
       </div>
     );
@@ -489,959 +633,1395 @@ export default function ProfitLossPage() {
     {
       icon: RiArrowDownCircleFill,
       label: "Total Cash Income",
-      value: formatInr(companySummary.totalIncome),
+      value: formatInr(scopedSummary.totalIncome),
       delta: "7 Streams",
       deltaColor: "lime",
       tone: "emerald",
-      caption: "Cash Inflow",
-      hint: "Consolidated cash income across Forex, Loans, Insurance, Wealth, Services & Advisory for all branches.",
+      caption: selectedBranchFilter === "all" ? "Cash Inflow" : `${selectedBranchFilter} Inflow`,
+      hint: "Consolidated cash income across Forex, Loans (net 2% TDS), Insurance, Wealth, Services & Advisory.",
     },
     {
       icon: RiBuilding2Fill,
       label: "Operating & Misc Expenses",
-      value: formatInr(companySummary.totalOperating + companySummary.totalMisc),
+      value: formatInr(scopedSummary.totalOperating + scopedSummary.totalMisc),
       delta: "Rent & Ops",
       deltaColor: "neutral",
       tone: "orange",
       caption: "Branch Operations",
-      hint: "Rent, staff salaries, travel, marketing, electricity and office utilities across all branches.",
+      hint: "Rent, staff salaries, travel, marketing, electricity and office utilities.",
     },
     {
       icon: RiCoinsFill,
       label: "Consultant Commissions",
-      value: formatInr(companySummary.totalConsultant),
+      value: formatInr(scopedSummary.totalConsultant),
       delta: "Auto-Synced",
       deltaColor: "neutral",
       tone: "purple",
       caption: "Partner Share",
-      hint: "Disbursal payouts linked directly to connectors and trade consultants.",
+      hint: "Settled consultant payouts (net 2% TDS) plus manual commission vouchers.",
     },
     {
       icon: RiScales3Line,
       label: "Net Profit / (Loss)",
-      value: formatInr(companySummary.netProfit),
-      delta: `${companySummary.profitMargin >= 0 ? '+' : ''}${companySummary.profitMargin.toFixed(1)}% Margin`,
-      deltaColor: companySummary.netProfit >= 0 ? "lime" : "rose",
-      tone: companySummary.netProfit >= 0 ? "blue" : "pink",
-      caption: companySummary.netProfit >= 0 ? "Profitable" : "Deficit",
-      hint: "Net profitability after deducting operating expenses, overheads, and consultant commission.",
+      value: formatInr(scopedSummary.netProfit),
+      delta: `${scopedSummary.profitMargin >= 0 ? "+" : ""}${scopedSummary.profitMargin.toFixed(1)}% Margin`,
+      deltaColor: scopedSummary.netProfit >= 0 ? "lime" : "rose",
+      tone: scopedSummary.netProfit >= 0 ? "blue" : "pink",
+      caption: scopedSummary.netProfit >= 0 ? "Profitable" : "Deficit",
+      hint: "Net bottom-line profitability after deducting operating expenses, overheads, and consultant commissions.",
     },
   ];
 
+  const netRetentionPct =
+    scopedSummary.totalIncome > 0
+      ? Math.min(100, Math.max(0, (scopedSummary.netProfit / scopedSummary.totalIncome) * 100))
+      : 0;
+  const operatingSharePct =
+    scopedSummary.totalIncome > 0
+      ? Math.min(
+          100,
+          ((scopedSummary.totalOperating + scopedSummary.totalMisc) / scopedSummary.totalIncome) *
+            100,
+        )
+      : 0;
+  const commissionSharePct =
+    scopedSummary.totalIncome > 0
+      ? Math.min(100, (scopedSummary.totalConsultant / scopedSummary.totalIncome) * 100)
+      : 0;
+
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto animate-in fade-in duration-300">
-      
-      {/* Top Header & Executive Control Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md p-5 rounded-3xl border border-slate-200/80 dark:border-white/10 shadow-sm">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600/10 dark:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shadow-xs">
-              <Scale className="w-5 h-5 stroke-[2.2]" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                  Branch P&L
-                </h1>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800">
-                  Financial Operations
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Track cash income, expenses and profitability across SIROI branches.
-              </p>
-            </div>
+    <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 pb-20">
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-title-1-semibold tracking-tight text-text-primary">
+              Branch Profit &amp; Loss
+            </h1>
+            {selectedBranchFilter !== "all" && (
+              <Chip variant="caption" color="blue" className="py-0.5">
+                {selectedBranchFilter}
+              </Chip>
+            )}
           </div>
         </div>
 
-        {/* Right Action Bar */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Month Selector Navigation */}
-          <div className="flex items-center bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-xs">
-            <button
-              type="button"
-              onClick={handlePrevMonth}
-              className="p-1.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:text-slate-900 transition-all cursor-pointer"
-              title="Previous Month"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <div className="px-3 text-xs font-black text-slate-800 dark:text-slate-100 min-w-[125px] text-center tracking-tight font-mono">
+        {/* Single-Row Executive Action Bar */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* BoardUI Month Navigator */}
+          <div className="inline-flex items-center gap-0.5 rounded-xl border border-border-button-default bg-background-primary-default p-1 shadow-xs">
+            <TooltipTrigger delay={120}>
+              <Focusable>
+                <button
+                  type="button"
+                  onClick={handlePrevMonth}
+                  aria-label="Previous month"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-foreground-icon-secondary transition-colors duration-150 hover:bg-background-secondary-hover hover:text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                >
+                  <RiArrowLeftSLine className="size-4" aria-hidden />
+                </button>
+              </Focusable>
+              <Tooltip size="sm">Previous month</Tooltip>
+            </TooltipTrigger>
+
+            <span className="min-w-[126px] px-2 text-center font-mono text-caption-1-semibold tabular-nums text-text-primary">
               {formattedMonthLabel}
-            </div>
-            <button
-              type="button"
-              onClick={handleNextMonth}
-              className="p-1.5 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 hover:text-slate-900 transition-all cursor-pointer"
-              title="Next Month"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleCurrentMonth}
-              className="text-[10px] font-bold uppercase tracking-wider px-2 py-1 ml-1 rounded-lg bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10 active:scale-[0.98] transition-all cursor-pointer"
-            >
-              Today
-            </button>
+            </span>
+
+            <TooltipTrigger delay={120}>
+              <Focusable>
+                <button
+                  type="button"
+                  onClick={handleNextMonth}
+                  aria-label="Next month"
+                  className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-foreground-icon-secondary transition-colors duration-150 hover:bg-background-secondary-hover hover:text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                >
+                  <RiArrowRightSLine className="size-4" aria-hidden />
+                </button>
+              </Focusable>
+              <Tooltip size="sm">Next month</Tooltip>
+            </TooltipTrigger>
+
+            {selectedMonth !== currentMonthKey && (
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={handleCurrentMonth}
+                className="ms-1"
+              >
+                Today
+              </Button>
+            )}
           </div>
 
-          {/* Action Buttons */}
-          <button
-            type="button"
-            onClick={() => {
-              setDialogEntryType('income');
-              setDialogBranch(selectedBranchFilter !== 'all' ? selectedBranchFilter : 'Guwahati');
-              setEditingRecord(null);
-              setIsEntryDialogOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 shadow-md shadow-emerald-600/25 active:scale-[0.98] transition-all cursor-pointer"
+          <Button
+            variant="primary"
+            size="small"
+            leadingIcon={RiArrowLeftDownLine}
+            onClick={() => openEntryDialog("income")}
           >
-            <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />
-            <span>Add Income</span>
-          </button>
+            Add Income
+          </Button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setDialogEntryType('expense');
-              setDialogBranch(selectedBranchFilter !== 'all' ? selectedBranchFilter : 'Guwahati');
-              setEditingRecord(null);
-              setIsEntryDialogOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 shadow-md active:scale-[0.98] transition-all cursor-pointer"
+          <Button
+            variant="danger"
+            size="small"
+            leadingIcon={RiArrowRightUpLine}
+            onClick={() => openEntryDialog("expense")}
           >
-            <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-            <span>Add Expense</span>
-          </button>
+            Add Expense
+          </Button>
 
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="small"
+            leadingIcon={RiDownload2Line}
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-750 border border-slate-200 dark:border-slate-700 shadow-xs active:scale-[0.98] transition-all cursor-pointer"
-            title="Download full P&L Statement as Excel (.xlsx)"
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-            <span className="hidden sm:inline">Export</span> Excel
-          </button>
+            Export Excel
+          </Button>
         </div>
       </div>
 
       {/* BoardUI KPI Stat Cards */}
       <StatCards variant="footer" stats={kpiStats} columns={4} />
 
-      {/* Navigation Tabs Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-2">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setActiveTab('matrix')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'matrix'
-                ? 'bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10'
-                : 'text-text-secondary hover:text-text-primary hover:bg-background-secondary-hover'
-            }`}
-          >
-            <Layers className="w-4 h-4" />
-            <span>Branch P&L Matrix</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('deepdive')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'deepdive'
-                ? 'bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10'
-                : 'text-text-secondary hover:text-text-primary hover:bg-background-secondary-hover'
-            }`}
-          >
-            <PieChart className="w-4 h-4" />
-            <span>Branch Statement Deep Dive</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('ledger')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'ledger'
-                ? 'bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10'
-                : 'text-text-secondary hover:text-text-primary hover:bg-background-secondary-hover'
-            }`}
-          >
-            <Receipt className="w-4 h-4" />
-            <span>Voucher Ledger ({records.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('analytics')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'analytics'
-                ? 'bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10'
-                : 'text-text-secondary hover:text-text-primary hover:bg-background-secondary-hover'
-            }`}
-          >
-            <TrendingUp className="w-4 h-4" />
-            <span>BoardUI Analytics</span>
-          </button>
-        </div>
-
-        {/* Branch Filter dropdown */}
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider hidden sm:inline">Scope:</span>
-          <select
-            value={selectedBranchFilter}
-            onChange={(e) => setSelectedBranchFilter(e.target.value)}
-            className="h-9 px-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200 outline-none focus:ring-2 focus:ring-indigo-500/20"
-          >
-            <option value="all">All Branches ({DISPLAY_BRANCHES.length})</option>
-            {DISPLAY_BRANCHES.map(b => (
-              <option key={b.id} value={b.id}>{b.displayName}</option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* TAB 1: Branch-wise P&L Master Matrix Table (Exact format requested) */}
-      {activeTab === 'matrix' && (
-        <div className="space-y-6">
-
-          {/* Visual Analytics Row: Allocation Summary & Net P&L by branch */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Left card (7 cols): Income vs Cost Structure */}
-            <div className="lg:col-span-7 bg-background-full rounded-3xl border border-separator-border p-5 shadow-xs space-y-4">
-              <div className="flex items-center justify-between border-b border-separator-border pb-3">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-text-primary flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                    Cash P&L Allocation Summary
-                  </h3>
-                  <p className="text-[11px] text-text-secondary mt-0.5">
-                    Proportion of gross revenue retained as net profit vs operating costs and payouts.
-                  </p>
-                </div>
-                <span className="text-[11px] font-mono font-bold text-text-secondary bg-background-tertiary-default px-2.5 py-1 rounded-lg">
-                  {formattedMonthLabel}
+      {/* Main BoardUI P&L Operations Shell */}
+      <section className="flex flex-col gap-5 rounded-3xl border border-border-button-default bg-background-primary-default p-4 sm:p-5">
+        {/* Unified Toolbar: View Tabs + Branch Scope Dropdown + Refresh */}
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="overflow-x-auto pb-0.5 lg:pb-0">
+            <SegmentedControl
+              aria-label="Profit and loss sections"
+              selectedKeys={[activeTab]}
+              onSelectionChange={(keys) => {
+                const next = [...(keys as Set<string>)][0] as TabId | undefined;
+                if (next) setActiveTab(next);
+              }}
+            >
+              <SegmentedControlItem id="matrix" className="gap-1.5">
+                <RiStackLine className="size-4 shrink-0" aria-hidden />
+                <span>P&amp;L Matrix</span>
+              </SegmentedControlItem>
+              <SegmentedControlItem id="deepdive" className="gap-1.5">
+                <RiPieChartLine className="size-4 shrink-0" aria-hidden />
+                <span>Branch Statement</span>
+              </SegmentedControlItem>
+              <SegmentedControlItem id="ledger" className="gap-1.5">
+                <RiFileList3Line className="size-4 shrink-0" aria-hidden />
+                <span>Voucher Ledger</span>
+                <span className="text-caption-2-medium tabular-nums text-text-tertiary">
+                  ({scopedLedgerRecords.length})
                 </span>
-              </div>
+              </SegmentedControlItem>
+              <SegmentedControlItem id="analytics" className="gap-1.5">
+                <RiBarChartGroupedLine className="size-4 shrink-0" aria-hidden />
+                <span>Analytics</span>
+              </SegmentedControlItem>
+            </SegmentedControl>
+          </div>
 
-              {/* Proportional visual distribution bar */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-                  <span>Revenue Retention</span>
-                  <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                    {companySummary.profitMargin >= 0 ? '+' : ''}{companySummary.profitMargin.toFixed(1)}% Net Margin
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-56">
+              <Select
+                aria-label="Filter by branch scope"
+                size="sm"
+                selectedKey={selectedBranchFilter}
+                onSelectionChange={(k) => {
+                  const next = String(k);
+                  setSelectedBranchFilter(next);
+                  if (next !== "all") setDeepDiveBranch(next);
+                }}
+                className="w-full"
+                triggerClassName="h-9 w-full bg-background-primary-default"
+              >
+                <SelectItem id="all" textValue={`All Branches (${DISPLAY_BRANCHES.length})`}>
+                  <span className="flex w-full items-center justify-between gap-2">
+                    <span>All Branches</span>
+                    <span className="text-caption-2-medium tabular-nums text-text-tertiary">
+                      {DISPLAY_BRANCHES.length}
+                    </span>
                   </span>
-                </div>
-                <div className="w-full h-3 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
-                  <div 
-                    className="bg-emerald-500 transition-all duration-500" 
-                    style={{ width: `${companySummary.totalIncome > 0 ? Math.min(100, Math.max(0, (companySummary.netProfit / companySummary.totalIncome) * 100)) : 0}%` }}
-                    title={`Net Profit: ${formatInr(companySummary.netProfit)}`}
-                  />
-                  <div 
-                    className="bg-rose-500 transition-all duration-500" 
-                    style={{ width: `${companySummary.totalIncome > 0 ? Math.min(100, ((companySummary.totalOperating + companySummary.totalMisc) / companySummary.totalIncome) * 100) : 0}%` }}
-                    title={`Operating & Misc: ${formatInr(companySummary.totalOperating + companySummary.totalMisc)}`}
-                  />
-                  <div 
-                    className="bg-indigo-500 transition-all duration-500" 
-                    style={{ width: `${companySummary.totalIncome > 0 ? Math.min(100, (companySummary.totalConsultant / companySummary.totalIncome) * 100) : 0}%` }}
-                    title={`Consultant Commissions: ${formatInr(companySummary.totalConsultant)}`}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                    <span>Net Profit ({formatInr(companySummary.netProfit)})</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-                    <span>Operating ({formatInr(companySummary.totalOperating + companySummary.totalMisc)})</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-indigo-500" />
-                    <span>Commissions ({formatInr(companySummary.totalConsultant)})</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick 3 Stat Pills */}
-              <div className="grid grid-cols-3 gap-2.5 pt-2">
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Income</span>
-                  <span className="text-xs font-mono font-bold text-emerald-600 dark:text-emerald-400 block mt-0.5">
-                    {formatInr(companySummary.totalIncome)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Expenses</span>
-                  <span className="text-xs font-mono font-bold text-rose-600 dark:text-rose-400 block mt-0.5">
-                    {formatInr(companySummary.totalExpenses)}
-                  </span>
-                </div>
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-100 dark:border-slate-800">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Net Bottom Line</span>
-                  <span className={`text-xs font-mono font-bold block mt-0.5 ${companySummary.netProfit >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                    {formatInr(companySummary.netProfit)}
-                  </span>
-                </div>
-              </div>
+                </SelectItem>
+                {DISPLAY_BRANCHES.map((b) => (
+                  <SelectItem key={b.id} id={b.id} textValue={b.displayName}>
+                    {b.displayName}
+                  </SelectItem>
+                ))}
+              </Select>
             </div>
 
-            {/* Right card (5 cols): Net P&L by branch (Ranked Horizontal Bars from Reference) */}
-            <div className="lg:col-span-5 bg-background-full rounded-3xl border border-separator-border p-5 shadow-xs space-y-3">
-              <div className="flex items-center justify-between border-b border-separator-border pb-2.5">
-                <div>
-                  <h3 className="text-xs font-black uppercase tracking-wider text-text-primary">
-                    Net P&L by branch
-                  </h3>
-                  <span className="text-[11px] text-text-tertiary">{formattedMonthLabel} · Cash basis</span>
-                </div>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-background-tertiary-default text-text-secondary">
-                  Ranked
-                </span>
-              </div>
+            <TooltipTrigger delay={120}>
+              <Focusable>
+                <IconButton
+                  icon={RiRefreshLine}
+                  size="small"
+                  disabled={isLoading}
+                  aria-label="Refresh P&L records"
+                  onClick={() => void fetchRecords()}
+                  className={cx(isLoading && "[&>svg]:animate-spin")}
+                />
+              </Focusable>
+              <Tooltip size="sm">Click to refresh financial vouchers for {formattedMonthLabel}</Tooltip>
+            </TooltipTrigger>
+          </div>
+        </div>
 
-              <div className="space-y-3 pt-1">
-                {performanceTags.rankedBranches.map(branch => {
-                  const isPositive = branch.netProfit >= 0;
-                  const widthPercent = Math.min(100, Math.max(8, (Math.abs(branch.netProfit) / performanceTags.maxAbsNetProfit) * 100));
-
-                  return (
-                    <div key={branch.id} className="space-y-1">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-700 dark:text-slate-200 truncate pr-2">
-                          {branch.name}
-                        </span>
-                        <span className={`font-mono font-bold text-xs shrink-0 ${isPositive ? 'text-slate-900 dark:text-white' : 'text-rose-600 dark:text-rose-400'}`}>
-                          {formatInr(branch.netProfit)}
-                        </span>
+        {/* Loading Skeleton */}
+        {isLoading && records.length === 0 ? (
+          <div className="flex flex-col gap-4" aria-busy="true">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <Skeleton shape="rect" className="h-48 rounded-2xl lg:col-span-7" />
+              <Skeleton shape="rect" className="h-48 rounded-2xl lg:col-span-5" />
+            </div>
+            <Skeleton shape="rect" className="h-64 rounded-2xl" />
+          </div>
+        ) : (
+          <>
+            {/* TAB 1: P&L MATRIX */}
+            {activeTab === "matrix" && (
+              <div className="flex flex-col gap-5">
+                {/* Allocation Summary + Net P&L Ranked */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                  {/* Left (7 cols): Cash P&L Allocation Summary */}
+                  <div className="flex flex-col justify-between gap-4 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5 lg:col-span-7">
+                    <div className="flex flex-wrap items-start justify-between gap-2 border-b border-separator-border pb-3">
+                      <div>
+                        <h2 className="text-headline-medium text-text-primary">
+                          Cash P&amp;L Allocation Summary
+                        </h2>
+                        <p className="mt-0.5 text-caption-1-regular text-text-secondary">
+                          Proportion of gross revenue retained as net profit vs. operating costs
+                          and partner commissions.
+                        </p>
                       </div>
-                      <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div 
-                          className={`h-full rounded-full transition-all duration-500 ${isPositive ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-rose-500 dark:bg-rose-600'}`}
-                          style={{ width: `${widthPercent}%` }}
+                      <Chip variant="caption" color="soft" className="font-mono py-0.5">
+                        {formattedMonthLabel}
+                      </Chip>
+                    </div>
+
+                    {/* Stacked Proportional Retention Bar */}
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-caption-1-semibold text-text-secondary">
+                          Revenue Retention
+                        </span>
+                        <Chip
+                          variant="caption"
+                          color={scopedSummary.profitMargin >= 0 ? "lime" : "rose"}
+                          className="font-mono tabular-nums py-0.5"
+                        >
+                          {scopedSummary.profitMargin >= 0 ? "+" : ""}
+                          {scopedSummary.profitMargin.toFixed(1)}% Net Margin
+                        </Chip>
+                      </div>
+
+                      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-border-button-default">
+                        <div
+                          className="bg-chart-2 transition-[width] duration-500 ease-out"
+                          style={{ width: `${netRetentionPct}%` }}
+                          title={`Net Profit: ${formatInr(scopedSummary.netProfit)}`}
+                        />
+                        <div
+                          className="bg-status-rose-text transition-[width] duration-500 ease-out"
+                          style={{ width: `${operatingSharePct}%` }}
+                          title={`Operating & Misc: ${formatInr(scopedSummary.totalOperating + scopedSummary.totalMisc)}`}
+                        />
+                        <div
+                          className="bg-accent-500 transition-[width] duration-500 ease-out"
+                          style={{ width: `${commissionSharePct}%` }}
+                          title={`Consultant Commissions: ${formatInr(scopedSummary.totalConsultant)}`}
                         />
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
 
-          <div className="bg-background-full rounded-3xl border border-separator-border shadow-xs overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-separator-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold text-text-primary tracking-tight uppercase">
-                  Branch Profitability ({formattedMonthLabel})
-                </h3>
-                <p className="text-xs text-text-secondary">
-                  Detailed branch breakdown of revenue vs expenditure and resulting profit margins.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={fetchRecords}
-                  disabled={isLoading}
-                  className="gap-1.5 text-xs h-8 rounded-lg"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-                  Refresh
-                </Button>
-              </div>
-            </div>
-
-            {/* The Master P&L Table */}
-            <div className="overflow-x-auto">
-              <table className="bui-table w-full text-start border-collapse text-body-2-regular">
-                <thead>
-                  <tr className="border-b border-border-table bg-background-secondary-default text-caption-1-semibold text-text-tertiary uppercase tracking-wider">
-                    <th className="py-3.5 px-4 sm:px-6">Branch</th>
-                    <th className="py-3.5 px-4 text-right">Income</th>
-                    <th className="py-3.5 px-4 text-right">Operating Expenses</th>
-                    <th className="py-3.5 px-4 text-right">Consultant Payout</th>
-                    <th className="py-3.5 px-4 text-right">Total Expenses</th>
-                    <th className="py-3.5 px-4 text-right">Net Profit / (Loss)</th>
-                    <th className="py-3.5 px-4 text-right">Profit Margin</th>
-                    <th className="py-3.5 px-4 text-center">Performance</th>
-                    <th className="py-3.5 px-4 text-center">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-xs">
-                  {displayedBranchRows.map((row) => {
-                    const isProfit = row.netProfit >= 0;
-                    return (
-                      <tr 
-                        key={row.id} 
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors group cursor-pointer"
-                        onClick={() => {
-                          setDeepDiveBranch(row.id);
-                          setActiveTab('deepdive');
-                        }}
-                      >
-                        {/* Branch Name */}
-                        <td className="py-4 px-4 sm:px-6">
-                          <div className="flex items-center gap-3">
-                            <div className="w-8 h-8 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 border border-indigo-200/60 dark:border-indigo-800/40 flex items-center justify-center font-bold text-xs shrink-0">
-                              {row.name.charAt(0)}
-                            </div>
-                            <div>
-                              <span className="font-bold text-slate-900 dark:text-white block group-hover:text-indigo-600 transition-colors">
-                                {row.name}
-                              </span>
-                              <span className="text-[10px] text-slate-400 font-medium">
-                                {row.state}
-                              </span>
-                            </div>
-                          </div>
-                        </td>
-
-                        {/* Income */}
-                        <td className="py-4 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
-                          <span
-                            className="text-emerald-600 dark:text-emerald-400"
-                            title={
-                              row.autoLoanIncome > 0
-                                ? `Auto Loan Payouts (net 2% TDS): ${formatInr(row.autoLoanIncome)} | Manual Income: ${formatInr(row.totalIncome - row.autoLoanIncome)}`
-                                : undefined
-                            }
-                          >
-                            {formatInr(row.totalIncome)}
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-caption-1-regular text-text-secondary">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="size-2.5 rounded-full bg-chart-2" aria-hidden />
+                          <span>
+                            Net Profit{" "}
+                            <strong dir="ltr" className="font-mono tabular-nums text-text-primary">
+                              ({formatInr(scopedSummary.netProfit)})
+                            </strong>
                           </span>
-                        </td>
-
-                        {/* Operating Expenses */}
-                        <td className="py-4 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
-                          {formatInr(row.operatingExpenses + row.miscellaneousExpenses)}
-                        </td>
-
-                        {/* Consultant Payout */}
-                        <td className="py-4 px-4 text-right font-mono text-slate-700 dark:text-slate-300">
-                          <span title={`Auto settled (net 2% TDS): ${formatInr(row.autoConsultantPayout)} | Manual vouchers: ${formatInr(row.manualConsultantPayout)}`}>
-                            {formatInr(row.consultantPayout)}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="size-2.5 rounded-full bg-status-rose-text" aria-hidden />
+                          <span>
+                            Operating{" "}
+                            <strong dir="ltr" className="font-mono tabular-nums text-text-primary">
+                              ({formatInr(scopedSummary.totalOperating + scopedSummary.totalMisc)})
+                            </strong>
                           </span>
-                        </td>
-
-                        {/* Total Expenses */}
-                        <td className="py-4 px-4 text-right font-mono font-bold text-slate-900 dark:text-white">
-                          <span className="text-rose-600 dark:text-rose-400">
-                            {formatInr(row.totalExpenses)}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="size-2.5 rounded-full bg-accent-500" aria-hidden />
+                          <span>
+                            Commissions{" "}
+                            <strong dir="ltr" className="font-mono tabular-nums text-text-primary">
+                              ({formatInr(scopedSummary.totalConsultant)})
+                            </strong>
                           </span>
-                        </td>
-
-                        {/* Net Profit */}
-                        <td className="py-4 px-4 text-right font-mono font-black">
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-extrabold ${
-                            isProfit 
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/50' 
-                              : 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/50'
-                          }`}>
-                            {formatInr(row.netProfit)}
-                          </span>
-                        </td>
-
-                        {/* Profit Margin */}
-                        <td className="py-4 px-4 text-right font-mono font-bold">
-                          <span className={isProfit ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                            {row.profitMargin >= 0 ? '+' : ''}{row.profitMargin.toFixed(1)}%
-                          </span>
-                        </td>
-
-                        {/* Performance Tags from Reference */}
-                        <td className="py-4 px-4 text-center" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-center gap-1 flex-wrap">
-                            {row.id === performanceTags.highestIncomeId && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-800 whitespace-nowrap">
-                                Highest income
-                              </span>
-                            )}
-                            {row.id === performanceTags.highestProfitId && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-950/80 text-teal-800 dark:text-teal-300 border border-teal-300/60 dark:border-teal-800 whitespace-nowrap">
-                                Highest profit
-                              </span>
-                            )}
-                            {row.netProfit < 0 && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 border border-rose-300/60 dark:border-rose-800 whitespace-nowrap">
-                                Loss
-                              </span>
-                            )}
-                            {row.netProfit >= 0 && row.id !== performanceTags.highestProfitId && row.id !== performanceTags.highestIncomeId && (
-                              <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                                Profitable
-                              </span>
-                            )}
-                          </div>
-                        </td>
-
-                        {/* Action Drill Down */}
-                        <td className="py-4 px-4 text-center" onClick={(e) => e.stopPropagation()}>
-                          <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDialogEntryType('income');
-                                setDialogBranch(row.id);
-                                setEditingRecord(null);
-                                setIsEntryDialogOpen(true);
-                              }}
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors"
-                              title={`Add Income to ${row.name}`}
-                            >
-                              <Plus className="w-3.5 h-3.5 text-emerald-600" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeepDiveBranch(row.id);
-                                setActiveTab('deepdive');
-                              }}
-                              className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 transition-colors"
-                            >
-                              View &rarr;
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-
-                  {/* Summary Footer Row */}
-                  <tr className="bg-slate-100/80 dark:bg-slate-800/80 border-t-2 border-slate-300 dark:border-slate-700 font-extrabold text-xs">
-                    <td className="py-4 px-4 sm:px-6 uppercase tracking-wider text-slate-900 dark:text-white">
-                      TOTAL (ALL BRANCHES)
-                    </td>
-                    <td className="py-4 px-4 text-right font-mono text-emerald-600 dark:text-emerald-400 font-black text-sm">
-                      {formatInr(companySummary.totalIncome)}
-                    </td>
-                    <td className="py-4 px-4 text-right font-mono text-slate-800 dark:text-slate-200">
-                      {formatInr(companySummary.totalOperating + companySummary.totalMisc)}
-                    </td>
-                    <td className="py-4 px-4 text-right font-mono text-slate-800 dark:text-slate-200">
-                      {formatInr(companySummary.totalConsultant)}
-                    </td>
-                    <td className="py-4 px-4 text-right font-mono text-rose-600 dark:text-rose-400 font-black text-sm">
-                      {formatInr(companySummary.totalExpenses)}
-                    </td>
-                    <td className="py-4 px-4 text-right font-mono">
-                      <span className={`inline-flex items-center gap-1 px-3 py-1 rounded-xl text-xs font-black ${
-                        companySummary.netProfit >= 0
-                          ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'bg-rose-600 text-white shadow-sm'
-                      }`}>
-                        {formatInr(companySummary.netProfit)}
-                      </span>
-                    </td>
-                    <td className="py-4 px-4 text-right font-mono font-black text-sm">
-                      <span className={companySummary.profitMargin >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                        {companySummary.profitMargin >= 0 ? '+' : ''}{companySummary.profitMargin.toFixed(1)}%
-                      </span>
-                    </td>
-                    <td className="text-center font-bold text-[10px] text-slate-400 uppercase tracking-wider">
-                      All Branches
-                    </td>
-                    <td></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: Branch Financial Statement Deep Dive (7 Incomes vs 3 Expenses) */}
-      {activeTab === 'deepdive' && (
-        <div className="space-y-6">
-          {/* Branch Picker */}
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-background-full p-4 rounded-3xl border border-separator-border shadow-xs">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-text-secondary uppercase tracking-wider">Select Branch Statement:</span>
-              <div className="flex flex-wrap gap-1.5">
-                {DISPLAY_BRANCHES.map(b => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => setDeepDiveBranch(b.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                      deepDiveBranch === b.id
-                        ? 'bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10'
-                        : 'bg-background-tertiary-default text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary'
-                    }`}
-                  >
-                    {b.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                onClick={() => {
-                  setDialogEntryType('income');
-                  setDialogBranch(deepDiveBranch);
-                  setEditingRecord(null);
-                  setIsEntryDialogOpen(true);
-                }}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs h-8"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1" /> Add Income to {deepDiveBranch}
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setDialogEntryType('expense');
-                  setDialogBranch(deepDiveBranch);
-                  setEditingRecord(null);
-                  setIsEntryDialogOpen(true);
-                }}
-                className="bg-rose-600 hover:bg-rose-500 text-white text-xs h-8"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1" /> Add Expense to {deepDiveBranch}
-              </Button>
-            </div>
-          </div>
-
-          {/* Side by Side Statements */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            
-            {/* Income Streams (7 Categories) */}
-            <div className="bg-background-full rounded-3xl border border-separator-border p-6 space-y-4 shadow-xs">
-              <div className="flex items-center justify-between border-b border-separator-border pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
-                    <ArrowDownLeft className="w-4 h-4 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-extrabold text-text-primary uppercase tracking-tight">
-                      Income Streams ({deepDiveBranch})
-                    </h4>
-                    <span className="text-[10px] text-text-tertiary">7 Required Revenue Categories</span>
-                  </div>
-                </div>
-                <span className="font-mono text-base font-black text-emerald-600 dark:text-emerald-400">
-                  {formatInr(currentDeepDiveData.totalIncome)}
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {INCOME_CATEGORIES.map(cat => {
-                  const amt = currentDeepDiveData.incomeStreams[cat.id] || 0;
-                  const pct = currentDeepDiveData.totalIncome > 0 ? (amt / currentDeepDiveData.totalIncome) * 100 : 0;
-                  return (
-                    <div key={cat.id} className="p-3.5 rounded-2xl bg-background-tertiary-default border border-separator-border space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-xs font-bold text-text-primary block">{cat.name}</span>
-                            {cat.id === 'Loans' && currentDeepDiveData.autoLoanIncome > 0 && (
-                              <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300">Auto</span>
-                            )}
-                          </div>
-                          <span className="text-[10px] text-text-tertiary">
-                            {cat.id === 'Loans' && currentDeepDiveData.autoLoanIncome > 0
-                              ? `Auto payouts (net 2% TDS): ${formatInr(currentDeepDiveData.autoLoanIncome)} | Manual vouchers: ${formatInr(currentDeepDiveData.manualLoanIncome)}`
-                              : cat.examples}
-                          </span>
-                        </div>
-                        <div className="text-right">
-                          <span className="font-mono text-xs font-bold text-text-primary block">{formatInr(amt)}</span>
-                          <span className="text-[10px] font-mono text-text-tertiary">{pct.toFixed(1)}% of income</span>
-                        </div>
-                      </div>
-                      <div className="w-full h-1.5 bg-background-secondary-default rounded-full overflow-hidden">
-                        <div className="h-full bg-emerald-500 rounded-full transition-all duration-300" style={{ width: `${Math.min(100, pct)}%` }} />
+                        </span>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
 
-              {/* Income Subtotal */}
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 font-extrabold text-xs">
-                <span className="text-emerald-800 dark:text-emerald-300 uppercase tracking-wider">TOTAL BRANCH INCOME</span>
-                <span className="font-mono text-sm text-emerald-700 dark:text-emerald-400">{formatInr(currentDeepDiveData.totalIncome)}</span>
-              </div>
-            </div>
-
-            {/* Expenses Structure (Operating, Misc, Consultant) */}
-            <div className="bg-background-full rounded-3xl border border-separator-border p-6 space-y-4 shadow-xs">
-              <div className="flex items-center justify-between border-b border-separator-border pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                    <ArrowUpRight className="w-4 h-4 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-extrabold text-text-primary uppercase tracking-tight">
-                      Expenses Breakdown ({deepDiveBranch})
-                    </h4>
-                    <span className="text-[10px] text-text-tertiary">Operating, Sundry & Consultant Payouts</span>
-                  </div>
-                </div>
-                <span className="font-mono text-base font-black text-rose-600 dark:text-rose-400">
-                  {formatInr(currentDeepDiveData.totalExpenses)}
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {/* 1. Operating Expenses */}
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200/60 dark:border-slate-800/60 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">Operating Expenses</span>
-                      <span className="text-[10px] text-slate-400">Rent, Staff Salaries, Travel, Marketing, Electricity</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white block">{formatInr(currentDeepDiveData.operatingExpenses)}</span>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {currentDeepDiveData.totalExpenses > 0 ? ((currentDeepDiveData.operatingExpenses / currentDeepDiveData.totalExpenses) * 100).toFixed(1) : 0}% of costs
-                      </span>
-                    </div>
-                  </div>
-                  <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-rose-500 rounded-full transition-all duration-300" 
-                      style={{ width: `${currentDeepDiveData.totalExpenses > 0 ? Math.min(100, (currentDeepDiveData.operatingExpenses / currentDeepDiveData.totalExpenses) * 100) : 0}%` }} 
-                    />
-                  </div>
-                </div>
-
-                {/* 2. Miscellaneous Expenses */}
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200/60 dark:border-slate-800/60 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="text-xs font-bold text-slate-800 dark:text-slate-100 block">Miscellaneous Expenses</span>
-                      <span className="text-[10px] text-slate-400">Office repairs, unexpected overheads, stationery</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white block">{formatInr(currentDeepDiveData.miscellaneousExpenses)}</span>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {currentDeepDiveData.totalExpenses > 0 ? ((currentDeepDiveData.miscellaneousExpenses / currentDeepDiveData.totalExpenses) * 100).toFixed(1) : 0}% of costs
-                      </span>
-                    </div>
-                  </div>
-                  <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-amber-500 rounded-full transition-all duration-300" 
-                      style={{ width: `${currentDeepDiveData.totalExpenses > 0 ? Math.min(100, (currentDeepDiveData.miscellaneousExpenses / currentDeepDiveData.totalExpenses) * 100) : 0}%` }} 
-                    />
-                  </div>
-                </div>
-
-                {/* 3. Consultant Commission Payouts */}
-                <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-850 border border-slate-200/60 dark:border-slate-800/60 space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-800 dark:text-slate-100">Consultant Commission / Payouts</span>
-                        <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-md bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">Auto</span>
+                    {/* 3 Clean Raised Summary Tiles */}
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      <div className="rounded-xl border border-separator-border bg-background-primary-default p-3">
+                        <span className="block text-caption-2-medium text-text-tertiary">
+                          Total Income
+                        </span>
+                        <span
+                          dir="ltr"
+                          className="mt-0.5 block truncate font-mono text-body-2-medium tabular-nums text-status-lime-text"
+                        >
+                          {formatInr(scopedSummary.totalIncome)}
+                        </span>
                       </div>
-                      <span className="text-[10px] text-slate-400">
-                        Auto settled (net 2% TDS): {formatInr(currentDeepDiveData.autoConsultantPayout)} | Manual vouchers: {formatInr(currentDeepDiveData.manualConsultantPayout)}
-                      </span>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-mono text-xs font-bold text-slate-900 dark:text-white block">{formatInr(currentDeepDiveData.consultantPayout)}</span>
-                      <span className="text-[10px] font-mono text-slate-400">
-                        {currentDeepDiveData.totalExpenses > 0 ? ((currentDeepDiveData.consultantPayout / currentDeepDiveData.totalExpenses) * 100).toFixed(1) : 0}% of costs
-                      </span>
-                    </div>
-                  </div>
-                  <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                    <div 
-                      className="h-full bg-indigo-500 rounded-full transition-all duration-300" 
-                      style={{ width: `${currentDeepDiveData.totalExpenses > 0 ? Math.min(100, (currentDeepDiveData.consultantPayout / currentDeepDiveData.totalExpenses) * 100) : 0}%` }} 
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Expense Subtotal */}
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 font-extrabold text-xs">
-                <span className="text-rose-800 dark:text-rose-300 uppercase tracking-wider">TOTAL EXPENSES</span>
-                <span className="font-mono text-sm text-rose-700 dark:text-rose-400">{formatInr(currentDeepDiveData.totalExpenses)}</span>
-              </div>
-            </div>
-
-          </div>
-
-          {/* Result Statement Card */}
-          <div className={`p-6 rounded-3xl border shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
-            currentDeepDiveData.netProfit >= 0
-              ? 'bg-gradient-to-r from-emerald-500/15 via-teal-500/10 to-transparent border-emerald-500/30 dark:border-emerald-700/50'
-              : 'bg-gradient-to-r from-rose-500/15 via-red-500/10 to-transparent border-rose-500/30 dark:border-rose-700/50'
-          }`}>
-            <div>
-              <span className="text-xs uppercase font-extrabold tracking-widest text-slate-500 dark:text-slate-400 block">
-                {currentDeepDiveData.name} Monthly Financial Result
-              </span>
-              <h3 className="text-2xl font-black text-slate-900 dark:text-white mt-1">
-                {currentDeepDiveData.netProfit >= 0 ? 'NET BRANCH PROFIT' : 'NET BRANCH LOSS'}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Calculated as Total Branch Income ({formatInr(currentDeepDiveData.totalIncome)}) − Total Expenses ({formatInr(currentDeepDiveData.totalExpenses)})
-              </p>
-            </div>
-
-            <div className="flex items-center gap-6">
-              <div className="text-right">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Profit Margin</span>
-                <span className={`text-xl font-black font-mono ${currentDeepDiveData.profitMargin >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                  {currentDeepDiveData.profitMargin >= 0 ? '+' : ''}{currentDeepDiveData.profitMargin.toFixed(2)}%
-                </span>
-              </div>
-              <div className={`px-5 py-3 rounded-2xl font-mono text-2xl font-black shadow-lg ${
-                currentDeepDiveData.netProfit >= 0 ? 'bg-emerald-600 text-white shadow-emerald-600/30' : 'bg-rose-600 text-white '
-              }`}>
-                {formatInr(currentDeepDiveData.netProfit)}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: Voucher Ledger */}
-      {activeTab === 'ledger' && (
-        <div className="bg-background-full rounded-3xl border border-separator-border shadow-xs overflow-hidden space-y-4 p-5">
-          {/* Filter Bar */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
-              <Input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search description, category, voucher ref, branch..."
-                className="pl-9 h-10 text-xs bg-background-tertiary-default border-border-button-default text-text-primary rounded-xl focus:border-border-focus-ring focus:ring-2 focus:ring-border-focus-ring/25"
-              />
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="flex items-center bg-background-tertiary-default p-1 rounded-xl text-xs font-bold border border-separator-border">
-                <button
-                  type="button"
-                  onClick={() => setLedgerTypeFilter('all')}
-                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${ledgerTypeFilter === 'all' ? 'bg-button-primary text-text-white shadow-xs inset-shadow-2xs border border-white/10' : 'text-text-secondary hover:text-text-primary'}`}
-                >
-                  All ({records.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLedgerTypeFilter('income')}
-                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${ledgerTypeFilter === 'income' ? 'bg-emerald-600 text-white shadow-xs' : 'text-text-secondary hover:text-text-primary'}`}
-                >
-                  Income ({records.filter(r => r.entry_type === 'income').length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLedgerTypeFilter('expense')}
-                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${ledgerTypeFilter === 'expense' ? 'bg-rose-600 text-white shadow-xs' : 'text-text-secondary hover:text-text-primary'}`}
-                >
-                  Expenses ({records.filter(r => r.entry_type === 'expense').length})
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Table */}
-          <div className="overflow-x-auto rounded-3xl border border-separator-border bg-background-full shadow-xs">
-            <table className="bui-table w-full text-start border-collapse text-body-2-regular">
-              <thead className="bg-background-secondary-default text-caption-1-semibold uppercase tracking-wider text-text-tertiary border-b border-border-table">
-                <tr>
-                  <th className="py-3.5 px-4">Date</th>
-                  <th className="py-3.5 px-4">Branch</th>
-                  <th className="py-3.5 px-4">Type</th>
-                  <th className="py-3.5 px-4">Category</th>
-                  <th className="py-3.5 px-4">Description / Sub-category</th>
-                  <th className="py-3.5 px-4">Voucher Ref</th>
-                  <th className="py-3.5 px-4 text-right">Amount</th>
-                  <th className="py-3.5 px-4 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-separator-border text-body-2-regular">
-                {filteredLedgerRecords.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-text-tertiary">
-                      No financial records found for {formattedMonthLabel}. Click "Add Income" or "Add Expense" to record entries.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredLedgerRecords.map((r) => {
-                    const isInc = r.entry_type === 'income';
-                    return (
-                      <tr key={r.id} className="hover:bg-background-secondary-hover transition-colors duration-150">
-                        <td className="py-3 px-4 font-mono text-text-tertiary">{r.entry_date}</td>
-                        <td className="py-3 px-4 font-bold text-text-primary">{r.branch_name}</td>
-                        <td className="py-3 px-4">
-                          <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-caption-2-bold uppercase ${
-                            isInc
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
-                              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800'
-                          }`}>
-                            {isInc ? <ArrowDownLeft className="w-3 h-3" /> : <ArrowUpRight className="w-3 h-3" />}
-                            {r.entry_type}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-text-primary">{r.category}</td>
-                        <td className="py-3 px-4">
-                          <div className="max-w-xs truncate text-text-secondary">
-                            {r.description || '—'}
-                          </div>
-                          {r.sub_category && (
-                            <span className="text-[10px] text-accent-500 font-mono">#{r.sub_category}</span>
+                      <div className="rounded-xl border border-separator-border bg-background-primary-default p-3">
+                        <span className="block text-caption-2-medium text-text-tertiary">
+                          Total Expenses
+                        </span>
+                        <span
+                          dir="ltr"
+                          className="mt-0.5 block truncate font-mono text-body-2-medium tabular-nums text-status-rose-text"
+                        >
+                          {formatInr(scopedSummary.totalExpenses)}
+                        </span>
+                      </div>
+                      <div className="rounded-xl border border-separator-border bg-background-primary-default p-3">
+                        <span className="block text-caption-2-medium text-text-tertiary">
+                          Net Bottom Line
+                        </span>
+                        <span
+                          dir="ltr"
+                          className={cx(
+                            "mt-0.5 block truncate font-mono text-body-2-medium tabular-nums",
+                            scopedSummary.netProfit >= 0
+                              ? "text-status-lime-text"
+                              : "text-status-rose-text",
                           )}
-                        </td>
-                        <td className="py-3 px-4 font-mono text-text-tertiary">{r.voucher_ref || '—'}</td>
-                        <td className="py-3 px-4 text-right font-mono font-bold">
-                          <span className={isInc ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
-                            {formatInr(r.amount)}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          <div className="flex items-center justify-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingRecord(r);
-                                setDialogEntryType(r.entry_type);
-                                setDialogBranch(r.branch_name);
-                                setIsEntryDialogOpen(true);
-                              }}
-                              className="p-1.5 text-text-tertiary hover:text-accent-600 rounded-lg transition-colors cursor-pointer active:scale-[0.95]"
-                              title="Edit"
-                            >
-                              <Edit size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRecord(r.id)}
-                              className="p-1.5 text-text-tertiary hover:text-button-danger rounded-lg transition-colors cursor-pointer active:scale-[0.95]"
-                              title="Delete"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+                        >
+                          {formatInr(scopedSummary.netProfit)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
 
-      {/* TAB 4: BoardUI Analytics & Trend Charts */}
-      {activeTab === 'analytics' && (
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 animate-in fade-in duration-200">
-          <LineChartCard />
-          <EarningsChartCard />
-        </div>
-      )}
+                  {/* Right (5 cols): Net P&L by Branch (Ranked) */}
+                  <div className="flex flex-col gap-3.5 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5 lg:col-span-5">
+                    <div className="flex items-start justify-between gap-2 border-b border-separator-border pb-3">
+                      <div>
+                        <h2 className="text-headline-medium text-text-primary">
+                          Net P&amp;L by Branch
+                        </h2>
+                        <p className="mt-0.5 text-caption-1-regular text-text-secondary">
+                          {formattedMonthLabel} · Cash basis
+                        </p>
+                      </div>
+                      <Chip variant="caption" color="neutral" className="py-0.5">
+                        Ranked
+                      </Chip>
+                    </div>
+
+                    <div className="flex flex-col gap-3">
+                      {performanceTags.rankedBranches.map((branch) => {
+                        const isPositive = branch.netProfit >= 0;
+                        const pct = Math.min(
+                          100,
+                          Math.max(
+                            branch.netProfit === 0 ? 0 : 6,
+                            (Math.abs(branch.netProfit) / performanceTags.maxAbsNetProfit) * 100,
+                          ),
+                        );
+
+                        return (
+                          <button
+                            key={branch.id}
+                            type="button"
+                            onClick={() => {
+                              setDeepDiveBranch(branch.id);
+                              setActiveTab("deepdive");
+                            }}
+                            className="group flex w-full cursor-pointer flex-col gap-1.5 rounded-xl p-1.5 text-start transition-colors duration-150 hover:bg-background-primary-default outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-body-2-medium text-text-primary group-hover:text-accent-600">
+                                {branch.name}
+                              </span>
+                              <span
+                                dir="ltr"
+                                className={cx(
+                                  "shrink-0 font-mono text-caption-1-semibold tabular-nums",
+                                  isPositive ? "text-text-primary" : "text-status-rose-text",
+                                )}
+                              >
+                                {formatInr(branch.netProfit)}
+                              </span>
+                            </div>
+                            <ProgressTrack
+                              percentage={pct}
+                              size="md"
+                              className={isPositive ? "text-status-lime-text" : "text-status-rose-text"}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Master Branch Profitability Table */}
+                <div className="overflow-x-auto rounded-2xl border border-border-table">
+                  <table className="w-full min-w-[960px] border-collapse text-start">
+                    <thead>
+                      <tr className="border-b border-border-table bg-background-secondary-default text-caption-1-semibold text-text-secondary">
+                        <th className="px-4 py-3 text-start">Branch</th>
+                        <th className="px-3 py-3 text-end">Income</th>
+                        <th className="px-3 py-3 text-end">Operating Exp.</th>
+                        <th className="px-3 py-3 text-end">Consultant Payout</th>
+                        <th className="px-3 py-3 text-end">Total Expenses</th>
+                        <th className="px-3 py-3 text-end">Net Profit / (Loss)</th>
+                        <th className="px-3 py-3 text-end">Margin</th>
+                        <th className="px-3 py-3 text-start">Performance</th>
+                        <th className="px-4 py-3 text-end">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-table bg-background-primary-default">
+                      {displayedBranchRows.map((row) => {
+                        const isProfit = row.netProfit >= 0;
+                        return (
+                          <tr
+                            key={row.id}
+                            onClick={() => {
+                              setDeepDiveBranch(row.id);
+                              setActiveTab("deepdive");
+                            }}
+                            className="cursor-pointer transition-colors duration-150 hover:bg-background-secondary-hover"
+                          >
+                            <td className="px-4 py-3.5">
+                              <div className="flex items-center gap-2.5">
+                                <Avatar
+                                  size="sm"
+                                  color={BRANCH_AVATAR_COLORS[row.id] || "neutral"}
+                                  initials={getBranchInitials(row.name)}
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-body-2-medium text-text-primary">
+                                    {row.name}
+                                  </p>
+                                  <p className="truncate text-caption-2-regular text-text-tertiary">
+                                    {row.state}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="px-3 py-3.5 text-end">
+                              <span
+                                dir="ltr"
+                                title={
+                                  row.autoLoanIncome > 0
+                                    ? `Auto Loan Payouts (net 2% TDS): ${formatInr(row.autoLoanIncome)} | Manual Income: ${formatInr(row.totalIncome - row.autoLoanIncome)}`
+                                    : undefined
+                                }
+                                className="font-mono text-body-2-medium tabular-nums text-status-lime-text"
+                              >
+                                {formatInr(row.totalIncome)}
+                              </span>
+                            </td>
+
+                            <td className="px-3 py-3.5 text-end">
+                              <span
+                                dir="ltr"
+                                className="font-mono text-caption-1-medium tabular-nums text-text-secondary"
+                              >
+                                {formatInr(row.operatingExpenses + row.miscellaneousExpenses)}
+                              </span>
+                            </td>
+
+                            <td className="px-3 py-3.5 text-end">
+                              <span
+                                dir="ltr"
+                                title={`Auto settled (net 2% TDS): ${formatInr(row.autoConsultantPayout)} | Manual vouchers: ${formatInr(row.manualConsultantPayout)}`}
+                                className="font-mono text-caption-1-medium tabular-nums text-text-secondary"
+                              >
+                                {formatInr(row.consultantPayout)}
+                              </span>
+                            </td>
+
+                            <td className="px-3 py-3.5 text-end">
+                              <span
+                                dir="ltr"
+                                className="font-mono text-body-2-medium tabular-nums text-status-rose-text"
+                              >
+                                {formatInr(row.totalExpenses)}
+                              </span>
+                            </td>
+
+                            <td className="px-3 py-3.5 text-end">
+                              <Chip
+                                variant="caption"
+                                color={isProfit ? "lime" : "rose"}
+                                className="font-mono tabular-nums py-0.5"
+                              >
+                                {formatInr(row.netProfit)}
+                              </Chip>
+                            </td>
+
+                            <td className="px-3 py-3.5 text-end">
+                              <span
+                                dir="ltr"
+                                className={cx(
+                                  "font-mono text-caption-1-semibold tabular-nums",
+                                  isProfit ? "text-status-lime-text" : "text-status-rose-text",
+                                )}
+                              >
+                                {row.profitMargin >= 0 ? "+" : ""}
+                                {row.profitMargin.toFixed(1)}%
+                              </span>
+                            </td>
+
+                            <td className="px-3 py-3.5" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {row.id === performanceTags.highestIncomeId && (
+                                  <Chip variant="caption" color="lime" className="py-0.5">
+                                    Highest income
+                                  </Chip>
+                                )}
+                                {row.id === performanceTags.highestProfitId && (
+                                  <Chip variant="caption" color="blue" className="py-0.5">
+                                    Highest profit
+                                  </Chip>
+                                )}
+                                {row.netProfit < 0 && (
+                                  <Chip variant="caption" color="rose" className="py-0.5">
+                                    Loss
+                                  </Chip>
+                                )}
+                                {row.netProfit >= 0 &&
+                                  row.id !== performanceTags.highestProfitId &&
+                                  row.id !== performanceTags.highestIncomeId && (
+                                    <Chip variant="caption" color="neutral" className="py-0.5">
+                                      Profitable
+                                    </Chip>
+                                  )}
+                              </div>
+                            </td>
+
+                            <td className="px-4 py-3.5" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-end gap-1">
+                                <TooltipTrigger delay={120}>
+                                  <Focusable>
+                                    <IconButton
+                                      icon={RiAddLine}
+                                      size="small"
+                                      aria-label={`Add income to ${row.name}`}
+                                      onClick={() => openEntryDialog("income", row.id)}
+                                    />
+                                  </Focusable>
+                                  <Tooltip size="sm">
+                                    Click to record an income voucher for {row.name}
+                                  </Tooltip>
+                                </TooltipTrigger>
+
+                                <TooltipTrigger delay={120}>
+                                  <Focusable>
+                                    <IconButton
+                                      icon={RiArrowRightUpLine}
+                                      size="small"
+                                      aria-label={`Open ${row.name} statement`}
+                                      onClick={() => {
+                                        setDeepDiveBranch(row.id);
+                                        setActiveTab("deepdive");
+                                      }}
+                                    />
+                                  </Focusable>
+                                  <Tooltip size="sm">
+                                    Click to open full branch statement for {row.name}
+                                  </Tooltip>
+                                </TooltipTrigger>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-separator-border-strong bg-background-secondary-default">
+                        <td className="px-4 py-3.5 text-caption-1-semibold text-text-primary">
+                          {selectedBranchFilter === "all"
+                            ? "TOTAL (ALL BRANCHES)"
+                            : `TOTAL (${selectedBranchFilter.toUpperCase()})`}
+                        </td>
+                        <td className="px-3 py-3.5 text-end font-mono text-body-2-medium tabular-nums text-status-lime-text">
+                          {formatInr(scopedSummary.totalIncome)}
+                        </td>
+                        <td className="px-3 py-3.5 text-end font-mono text-caption-1-semibold tabular-nums text-text-primary">
+                          {formatInr(scopedSummary.totalOperating + scopedSummary.totalMisc)}
+                        </td>
+                        <td className="px-3 py-3.5 text-end font-mono text-caption-1-semibold tabular-nums text-text-primary">
+                          {formatInr(scopedSummary.totalConsultant)}
+                        </td>
+                        <td className="px-3 py-3.5 text-end font-mono text-body-2-medium tabular-nums text-status-rose-text">
+                          {formatInr(scopedSummary.totalExpenses)}
+                        </td>
+                        <td className="px-3 py-3.5 text-end">
+                          <Chip
+                            variant="caption"
+                            color={scopedSummary.netProfit >= 0 ? "lime" : "rose"}
+                            className="font-mono tabular-nums py-0.5"
+                          >
+                            {formatInr(scopedSummary.netProfit)}
+                          </Chip>
+                        </td>
+                        <td
+                          className={cx(
+                            "px-3 py-3.5 text-end font-mono text-body-2-medium tabular-nums",
+                            scopedSummary.profitMargin >= 0
+                              ? "text-status-lime-text"
+                              : "text-status-rose-text",
+                          )}
+                        >
+                          {scopedSummary.profitMargin >= 0 ? "+" : ""}
+                          {scopedSummary.profitMargin.toFixed(1)}%
+                        </td>
+                        <td className="px-3 py-3.5 text-caption-2-medium text-text-tertiary">
+                          {displayedBranchRows.length}{" "}
+                          {displayedBranchRows.length === 1 ? "Branch" : "Branches"}
+                        </td>
+                        <td />
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 2: BRANCH STATEMENT DEEP DIVE */}
+            {activeTab === "deepdive" && currentDeepDiveData && (
+              <div className="flex flex-col gap-5">
+                {/* Branch Selector + Quick Entry Bar */}
+                <div className="flex flex-col gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5 lg:flex-row lg:items-center lg:justify-between">
+                  <div className="overflow-x-auto pb-0.5 lg:pb-0">
+                    <SegmentedControl
+                      aria-label="Select branch statement"
+                      selectedKeys={[deepDiveBranch]}
+                      onSelectionChange={(keys) => {
+                        const next = [...(keys as Set<string>)][0];
+                        if (next) setDeepDiveBranch(next);
+                      }}
+                    >
+                      {DISPLAY_BRANCHES.map((b) => (
+                        <SegmentedControlItem key={b.id} id={b.id}>
+                          {b.name}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="primary"
+                      size="small"
+                      leadingIcon={RiAddLine}
+                      onClick={() => openEntryDialog("income", deepDiveBranch)}
+                    >
+                      Income · {deepDiveBranch}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="small"
+                      leadingIcon={RiAddLine}
+                      onClick={() => openEntryDialog("expense", deepDiveBranch)}
+                    >
+                      Expense · {deepDiveBranch}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Side-by-Side Income & Expense Statements */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* Income Streams (7 Categories) */}
+                  <div className="flex flex-col justify-between gap-4 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+                    <div className="flex flex-col gap-3.5">
+                      <div className="flex items-center justify-between gap-2 border-b border-separator-border pb-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex size-8 items-center justify-center rounded-xl bg-status-lime-background text-status-lime-text">
+                            <RiArrowLeftDownLine className="size-4" aria-hidden />
+                          </span>
+                          <div>
+                            <h3 className="text-headline-medium text-text-primary">
+                              Income Streams ({deepDiveBranch})
+                            </h3>
+                            <p className="text-caption-2-regular text-text-tertiary">
+                              7 Revenue Categories
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          dir="ltr"
+                          className="font-mono text-headline-medium tabular-nums text-status-lime-text"
+                        >
+                          {formatInr(currentDeepDiveData.totalIncome)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2.5">
+                        {INCOME_CATEGORIES.map((cat) => {
+                          const amt = currentDeepDiveData.incomeStreams[cat.id] || 0;
+                          const pct =
+                            currentDeepDiveData.totalIncome > 0
+                              ? (amt / currentDeepDiveData.totalIncome) * 100
+                              : 0;
+                          return (
+                            <div
+                              key={cat.id}
+                              className="flex flex-col gap-2 rounded-xl border border-separator-border bg-background-primary-default p-3"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-body-2-medium text-text-primary">
+                                      {cat.name}
+                                    </span>
+                                    {cat.id === "Loans" &&
+                                      currentDeepDiveData.autoLoanIncome > 0 && (
+                                        <Chip variant="caption" color="lime" className="py-0">
+                                          Auto
+                                        </Chip>
+                                      )}
+                                  </div>
+                                  <p className="mt-0.5 text-caption-2-regular text-text-tertiary">
+                                    {cat.id === "Loans" && currentDeepDiveData.autoLoanIncome > 0
+                                      ? `Auto payouts (net 2% TDS): ${formatInr(currentDeepDiveData.autoLoanIncome)} · Manual: ${formatInr(currentDeepDiveData.manualLoanIncome)}`
+                                      : cat.examples}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-end">
+                                  <span
+                                    dir="ltr"
+                                    className="block font-mono text-caption-1-semibold tabular-nums text-text-primary"
+                                  >
+                                    {formatInr(amt)}
+                                  </span>
+                                  <span className="font-mono text-caption-2-regular tabular-nums text-text-tertiary">
+                                    {pct.toFixed(1)}%
+                                  </span>
+                                </div>
+                              </div>
+                              <ProgressTrack
+                                percentage={pct}
+                                size="sm"
+                                className="text-status-lime-text"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl bg-status-lime-background px-4 py-3 text-status-lime-text">
+                      <span className="text-caption-1-semibold">Total Branch Income</span>
+                      <span dir="ltr" className="font-mono text-body-medium tabular-nums">
+                        {formatInr(currentDeepDiveData.totalIncome)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Expenses Breakdown (3 Categories) */}
+                  <div className="flex flex-col justify-between gap-4 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+                    <div className="flex flex-col gap-3.5">
+                      <div className="flex items-center justify-between gap-2 border-b border-separator-border pb-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex size-8 items-center justify-center rounded-xl bg-status-rose-background text-status-rose-text">
+                            <RiArrowRightUpLine className="size-4" aria-hidden />
+                          </span>
+                          <div>
+                            <h3 className="text-headline-medium text-text-primary">
+                              Expenses Breakdown ({deepDiveBranch})
+                            </h3>
+                            <p className="text-caption-2-regular text-text-tertiary">
+                              Operating, Sundry &amp; Consultant Payouts
+                            </p>
+                          </div>
+                        </div>
+                        <span
+                          dir="ltr"
+                          className="font-mono text-headline-medium tabular-nums text-status-rose-text"
+                        >
+                          {formatInr(currentDeepDiveData.totalExpenses)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2.5">
+                        {[
+                          {
+                            id: "operating",
+                            title: "Operating Expenses",
+                            subtitle: "Rent, Staff Salaries, Travel, Marketing, Electricity",
+                            amount: currentDeepDiveData.operatingExpenses,
+                            barClass: "text-status-rose-text",
+                            autoBadge: false,
+                          },
+                          {
+                            id: "misc",
+                            title: "Miscellaneous Expenses",
+                            subtitle: "Office repairs, unexpected overheads, stationery",
+                            amount: currentDeepDiveData.miscellaneousExpenses,
+                            barClass: "text-status-yellow-text",
+                            autoBadge: false,
+                          },
+                          {
+                            id: "commission",
+                            title: "Consultant Commission / Payouts",
+                            subtitle: `Auto settled (net 2% TDS): ${formatInr(currentDeepDiveData.autoConsultantPayout)} · Manual: ${formatInr(currentDeepDiveData.manualConsultantPayout)}`,
+                            amount: currentDeepDiveData.consultantPayout,
+                            barClass: "text-accent-500",
+                            autoBadge: true,
+                          },
+                        ].map((bucket) => {
+                          const pct =
+                            currentDeepDiveData.totalExpenses > 0
+                              ? (bucket.amount / currentDeepDiveData.totalExpenses) * 100
+                              : 0;
+                          return (
+                            <div
+                              key={bucket.id}
+                              className="flex flex-col gap-2 rounded-xl border border-separator-border bg-background-primary-default p-3.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-body-2-medium text-text-primary">
+                                      {bucket.title}
+                                    </span>
+                                    {bucket.autoBadge && (
+                                      <Chip variant="caption" color="blue" className="py-0">
+                                        Auto
+                                      </Chip>
+                                    )}
+                                  </div>
+                                  <p className="mt-0.5 text-caption-2-regular text-text-tertiary">
+                                    {bucket.subtitle}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-end">
+                                  <span
+                                    dir="ltr"
+                                    className="block font-mono text-caption-1-semibold tabular-nums text-text-primary"
+                                  >
+                                    {formatInr(bucket.amount)}
+                                  </span>
+                                  <span className="font-mono text-caption-2-regular tabular-nums text-text-tertiary">
+                                    {pct.toFixed(1)}% of costs
+                                  </span>
+                                </div>
+                              </div>
+                              <ProgressTrack
+                                percentage={pct}
+                                size="sm"
+                                className={bucket.barClass}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-xl bg-status-rose-background px-4 py-3 text-status-rose-text">
+                      <span className="text-caption-1-semibold">Total Branch Expenses</span>
+                      <span dir="ltr" className="font-mono text-body-medium tabular-nums">
+                        {formatInr(currentDeepDiveData.totalExpenses)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Net Result Banner */}
+                <div className="flex flex-col justify-between gap-4 rounded-2xl border border-separator-border bg-background-secondary-default p-5 sm:flex-row sm:items-center">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-caption-1-semibold text-text-secondary">
+                        {currentDeepDiveData.name} · {formattedMonthLabel}
+                      </span>
+                      <Chip
+                        variant="caption"
+                        color={currentDeepDiveData.netProfit >= 0 ? "lime" : "rose"}
+                        className="py-0.5"
+                      >
+                        {currentDeepDiveData.netProfit >= 0
+                          ? "Net Branch Profit"
+                          : "Net Branch Loss"}
+                      </Chip>
+                    </div>
+                    <p className="mt-1 text-caption-1-regular text-text-secondary">
+                      Income ({formatInr(currentDeepDiveData.totalIncome)}) − Expenses (
+                      {formatInr(currentDeepDiveData.totalExpenses)})
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-5">
+                    <div className="text-start sm:text-end">
+                      <span className="block text-caption-2-medium text-text-tertiary">
+                        Profit Margin
+                      </span>
+                      <span
+                        dir="ltr"
+                        className={cx(
+                          "font-mono text-title-3-semibold tabular-nums",
+                          currentDeepDiveData.profitMargin >= 0
+                            ? "text-status-lime-text"
+                            : "text-status-rose-text",
+                        )}
+                      >
+                        {currentDeepDiveData.profitMargin >= 0 ? "+" : ""}
+                        {currentDeepDiveData.profitMargin.toFixed(2)}%
+                      </span>
+                    </div>
+
+                    <div
+                      dir="ltr"
+                      className={cx(
+                        "rounded-xl px-4 py-2.5 font-mono text-title-2-semibold tabular-nums",
+                        currentDeepDiveData.netProfit >= 0
+                          ? "bg-status-lime-background text-status-lime-text"
+                          : "bg-status-rose-background text-status-rose-text",
+                      )}
+                    >
+                      {formatInr(currentDeepDiveData.netProfit)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: VOUCHER LEDGER */}
+            {activeTab === "ledger" && (
+              <div className="flex flex-col gap-4">
+                {/* Ledger Filter Row */}
+                <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                  <div className="min-w-0 flex-1 md:max-w-md">
+                    <SearchField
+                      aria-label="Search financial vouchers"
+                      placeholder="Search description, category, voucher ref, or branch..."
+                      value={searchQuery}
+                      onChange={setSearchQuery}
+                      shape="pill"
+                      size="medium"
+                    />
+                  </div>
+
+                  <SegmentedControl
+                    aria-label="Filter voucher type"
+                    selectedKeys={[ledgerTypeFilter]}
+                    onSelectionChange={(keys) => {
+                      const next = [...(keys as Set<string>)][0] as LedgerTypeFilter | undefined;
+                      if (next) setLedgerTypeFilter(next);
+                    }}
+                  >
+                    <SegmentedControlItem id="all">
+                      All ({ledgerCounts.all})
+                    </SegmentedControlItem>
+                    <SegmentedControlItem id="income">
+                      Income ({ledgerCounts.income})
+                    </SegmentedControlItem>
+                    <SegmentedControlItem id="expense">
+                      Expenses ({ledgerCounts.expense})
+                    </SegmentedControlItem>
+                  </SegmentedControl>
+                </div>
+
+                {/* Ledger Table */}
+                <div className="overflow-x-auto rounded-2xl border border-border-table">
+                  <table className="w-full min-w-[860px] border-collapse text-start">
+                    <thead>
+                      <tr className="border-b border-border-table bg-background-secondary-default text-caption-1-semibold text-text-secondary">
+                        <th className="px-4 py-3 text-start">Date</th>
+                        <th className="px-3 py-3 text-start">Branch</th>
+                        <th className="px-3 py-3 text-start">Type</th>
+                        <th className="px-3 py-3 text-start">Category</th>
+                        <th className="px-3 py-3 text-start">Description</th>
+                        <th className="px-3 py-3 text-start">Voucher Ref</th>
+                        <th className="px-3 py-3 text-end">Amount</th>
+                        <th className="px-4 py-3 text-end">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border-table bg-background-primary-default">
+                      {filteredLedgerRecords.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={8}
+                            className="px-6 py-12 text-center text-body-2-regular text-text-secondary"
+                          >
+                            No financial vouchers found for {formattedMonthLabel}. Click &ldquo;Add
+                            Income&rdquo; or &ldquo;Add Expense&rdquo; to record an entry.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredLedgerRecords.map((r) => {
+                          const isInc = r.entry_type === "income";
+                          const isConfirming = confirmDeleteId === r.id;
+                          return (
+                            <tr
+                              key={r.id}
+                              className="transition-colors duration-150 hover:bg-background-secondary-hover"
+                            >
+                              <td
+                                dir="ltr"
+                                className="px-4 py-3 font-mono text-caption-1-medium tabular-nums text-text-secondary"
+                              >
+                                {r.entry_date}
+                              </td>
+                              <td className="px-3 py-3 text-body-2-medium text-text-primary">
+                                {r.branch_name}
+                              </td>
+                              <td className="px-3 py-3">
+                                <Chip
+                                  variant="caption"
+                                  color={isInc ? "lime" : "rose"}
+                                  className="gap-1 py-0.5 capitalize"
+                                >
+                                  {isInc ? (
+                                    <RiArrowLeftDownLine className="size-3" aria-hidden />
+                                  ) : (
+                                    <RiArrowRightUpLine className="size-3" aria-hidden />
+                                  )}
+                                  <span>{r.entry_type}</span>
+                                </Chip>
+                              </td>
+                              <td className="px-3 py-3 text-body-2-medium text-text-primary">
+                                {r.category}
+                              </td>
+                              <td className="px-3 py-3">
+                                <p className="max-w-xs truncate text-caption-1-regular text-text-secondary">
+                                  {r.description || "—"}
+                                </p>
+                                {r.sub_category && (
+                                  <span className="font-mono text-caption-2-medium text-accent-600">
+                                    #{r.sub_category}
+                                  </span>
+                                )}
+                              </td>
+                              <td
+                                dir="ltr"
+                                className="px-3 py-3 font-mono text-caption-1-regular text-text-tertiary"
+                              >
+                                {r.voucher_ref || "—"}
+                              </td>
+                              <td className="px-3 py-3 text-end">
+                                <span
+                                  dir="ltr"
+                                  className={cx(
+                                    "font-mono text-body-2-medium tabular-nums",
+                                    isInc ? "text-status-lime-text" : "text-status-rose-text",
+                                  )}
+                                >
+                                  {formatInr(r.amount)}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="flex items-center justify-end gap-1">
+                                  {isConfirming ? (
+                                    <>
+                                      <TooltipTrigger delay={120}>
+                                        <Focusable>
+                                          <IconButton
+                                            icon={RiCheckLine}
+                                            size="small"
+                                            disabled={deletingId === r.id}
+                                            aria-label="Confirm delete voucher"
+                                            onClick={() => void handleDeleteRecord(r.id)}
+                                            className="border-status-rose-text/30 bg-status-rose-background text-status-rose-text"
+                                          />
+                                        </Focusable>
+                                        <Tooltip size="sm">Confirm delete voucher</Tooltip>
+                                      </TooltipTrigger>
+                                      <TooltipTrigger delay={120}>
+                                        <Focusable>
+                                          <IconButton
+                                            icon={RiCloseLine}
+                                            size="small"
+                                            aria-label="Cancel delete"
+                                            onClick={() => setConfirmDeleteId(null)}
+                                          />
+                                        </Focusable>
+                                        <Tooltip size="sm">Cancel</Tooltip>
+                                      </TooltipTrigger>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <TooltipTrigger delay={120}>
+                                        <Focusable>
+                                          <IconButton
+                                            icon={RiEditLine}
+                                            size="small"
+                                            aria-label={`Edit voucher ${r.voucher_ref || r.category}`}
+                                            onClick={() =>
+                                              openEntryDialog(r.entry_type, r.branch_name, r)
+                                            }
+                                          />
+                                        </Focusable>
+                                        <Tooltip size="sm">Click to edit voucher</Tooltip>
+                                      </TooltipTrigger>
+
+                                      <TooltipTrigger delay={120}>
+                                        <Focusable>
+                                          <IconButton
+                                            icon={RiDeleteBinLine}
+                                            size="small"
+                                            aria-label={`Delete voucher ${r.voucher_ref || r.category}`}
+                                            onClick={() => setConfirmDeleteId(r.id)}
+                                          />
+                                        </Focusable>
+                                        <Tooltip size="sm">Click to delete voucher</Tooltip>
+                                      </TooltipTrigger>
+                                    </>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: LIVE P&L ANALYTICS */}
+            {activeTab === "analytics" && (
+              <div className="flex flex-col gap-5">
+                {/* Live Branch Comparison Chart */}
+                <div className="flex flex-col gap-4 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-separator-border pb-3">
+                    <div>
+                      <h2 className="text-headline-medium text-text-primary">
+                        Income vs. Expenses vs. Net Profit by Branch
+                      </h2>
+                      <p className="mt-0.5 text-caption-1-regular text-text-secondary">
+                        Live cash-basis comparison for {formattedMonthLabel}.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-caption-1-medium text-text-secondary">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full bg-chart-2" aria-hidden />
+                        <span>Income</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full bg-status-rose-text" aria-hidden />
+                        <span>Expenses</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="size-2.5 rounded-full bg-accent-500" aria-hidden />
+                        <span>Net Profit</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="h-[300px] w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart
+                        data={chartData}
+                        margin={{ top: 8, right: 12, left: 4, bottom: 4 }}
+                        barGap={6}
+                      >
+                        <CartesianGrid
+                          strokeDasharray="3 3"
+                          vertical={false}
+                          stroke="var(--color-separator-border)"
+                        />
+                        <XAxis
+                          dataKey="name"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "var(--color-text-secondary)", fontSize: 12 }}
+                        />
+                        <YAxis
+                          axisLine={false}
+                          tickLine={false}
+                          tickFormatter={formatCompactAxisInr}
+                          tick={{ fill: "var(--color-text-tertiary)", fontSize: 11 }}
+                          width={64}
+                        />
+                        <RechartsTooltip
+                          cursor={{ fill: "var(--color-chart-cursor)", opacity: 0.45 }}
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null;
+                            const d = payload[0]?.payload;
+                            return (
+                              <div className="flex flex-col gap-1.5 rounded-xl border border-border-button-default bg-background-primary-default p-3 shadow-dropdown">
+                                <span className="text-caption-1-semibold text-text-primary">
+                                  {d?.fullName}
+                                </span>
+                                <div className="flex flex-col gap-1 font-mono text-caption-1-medium tabular-nums">
+                                  <span className="text-status-lime-text">
+                                    Income: {formatInr(d?.income)}
+                                  </span>
+                                  <span className="text-status-rose-text">
+                                    Expenses: {formatInr(d?.expenses)}
+                                  </span>
+                                  <span className="text-accent-600">
+                                    Net P&amp;L: {formatInr(d?.netProfit)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          }}
+                        />
+                        <Bar
+                          dataKey="income"
+                          name="Income"
+                          fill="var(--color-chart-2)"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={28}
+                        />
+                        <Bar
+                          dataKey="expenses"
+                          name="Expenses"
+                          fill="var(--color-status-rose-text)"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={28}
+                        />
+                        <Bar
+                          dataKey="netProfit"
+                          name="Net Profit"
+                          fill="var(--color-accent-500)"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={28}
+                        />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                {/* Consolidated Revenue Streams + Cost Ratios */}
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  {/* Consolidated Income Streams */}
+                  <div className="flex flex-col gap-3.5 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-2 border-b border-separator-border pb-3">
+                      <div>
+                        <h3 className="text-headline-medium text-text-primary">
+                          Revenue Mix by Stream
+                        </h3>
+                        <p className="text-caption-2-regular text-text-tertiary">
+                          Share of consolidated cash income
+                        </p>
+                      </div>
+                      <span
+                        dir="ltr"
+                        className="font-mono text-body-2-medium tabular-nums text-status-lime-text"
+                      >
+                        {formatInr(scopedSummary.totalIncome)}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5">
+                      {consolidatedIncomeStreams.map((stream) => (
+                        <div
+                          key={stream.id}
+                          className="flex flex-col gap-1.5 rounded-xl border border-separator-border bg-background-primary-default p-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-body-2-medium text-text-primary">
+                              {stream.name}
+                            </span>
+                            <span
+                              dir="ltr"
+                              className="font-mono text-caption-1-semibold tabular-nums text-text-primary"
+                            >
+                              {formatInr(stream.amount)}{" "}
+                              <span className="text-text-tertiary">({stream.pct.toFixed(1)}%)</span>
+                            </span>
+                          </div>
+                          <ProgressTrack
+                            percentage={stream.pct}
+                            size="sm"
+                            className="text-status-lime-text"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Cost-to-Income & Expense Mix */}
+                  <div className="flex flex-col gap-3.5 rounded-2xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+                    <div className="flex items-center justify-between gap-2 border-b border-separator-border pb-3">
+                      <div>
+                        <h3 className="text-headline-medium text-text-primary">
+                          Cost Structure &amp; Efficiency
+                        </h3>
+                        <p className="text-caption-2-regular text-text-tertiary">
+                          Expense components as a % of total expenditure
+                        </p>
+                      </div>
+                      <Chip
+                        variant="caption"
+                        color={scopedSummary.netProfit >= 0 ? "lime" : "rose"}
+                        className="font-mono tabular-nums py-0.5"
+                      >
+                        {scopedSummary.totalIncome > 0
+                          ? `${((scopedSummary.totalExpenses / scopedSummary.totalIncome) * 100).toFixed(1)}% Cost Ratio`
+                          : "0% Cost Ratio"}
+                      </Chip>
+                    </div>
+
+                    <div className="flex flex-col gap-2.5">
+                      {[
+                        {
+                          label: "Operating Expenses",
+                          amount: scopedSummary.totalOperating,
+                          barClass: "text-status-rose-text",
+                        },
+                        {
+                          label: "Consultant Commissions",
+                          amount: scopedSummary.totalConsultant,
+                          barClass: "text-accent-500",
+                        },
+                        {
+                          label: "Miscellaneous Expenses",
+                          amount: scopedSummary.totalMisc,
+                          barClass: "text-status-yellow-text",
+                        },
+                      ].map((cost) => {
+                        const share =
+                          scopedSummary.totalExpenses > 0
+                            ? (cost.amount / scopedSummary.totalExpenses) * 100
+                            : 0;
+                        return (
+                          <div
+                            key={cost.label}
+                            className="flex flex-col gap-1.5 rounded-xl border border-separator-border bg-background-primary-default p-3.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-body-2-medium text-text-primary">
+                                {cost.label}
+                              </span>
+                              <span
+                                dir="ltr"
+                                className="font-mono text-caption-1-semibold tabular-nums text-text-primary"
+                              >
+                                {formatInr(cost.amount)}{" "}
+                                <span className="text-text-tertiary">({share.toFixed(1)}%)</span>
+                              </span>
+                            </div>
+                            <ProgressTrack
+                              percentage={share}
+                              size="sm"
+                              className={cost.barClass}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
 
       {/* Add / Edit Financial Entry Dialog */}
       <AddFinancialEntryDialog
@@ -1456,7 +2036,6 @@ export default function ProfitLossPage() {
         defaultMonth={selectedMonth}
         existingRecord={editingRecord}
       />
-
     </div>
   );
 }

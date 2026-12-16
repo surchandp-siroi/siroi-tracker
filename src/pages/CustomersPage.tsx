@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import { Focusable } from "react-aria-components";
 import {
   RiAddLine,
   RiAlertLine,
@@ -688,34 +689,40 @@ export default function CustomersPage() {
                       className="flex shrink-0 items-center gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <TooltipTrigger delay={250}>
-                        <IconButton
-                          icon={RiEyeLine}
-                          size="small"
-                          aria-label={`View ${displayName}`}
-                          onClick={() => setViewingCustomer(customer)}
-                        />
-                        <Tooltip size="sm">View profile</Tooltip>
+                      <TooltipTrigger delay={120}>
+                        <Focusable>
+                          <IconButton
+                            icon={RiEyeLine}
+                            size="small"
+                            aria-label={`View ${displayName}`}
+                            onClick={() => setViewingCustomer(customer)}
+                          />
+                        </Focusable>
+                        <Tooltip size="sm">Click to open full customer profile</Tooltip>
                       </TooltipTrigger>
                       {isAdmin && (
                         <>
-                          <TooltipTrigger delay={250}>
-                            <IconButton
-                              icon={RiArrowLeftRightLine}
-                              size="small"
-                              aria-label={`Shift branch for ${displayName}`}
-                              onClick={() => setShiftingCustomer(customer)}
-                            />
-                            <Tooltip size="sm">Shift branch</Tooltip>
+                          <TooltipTrigger delay={120}>
+                            <Focusable>
+                              <IconButton
+                                icon={RiArrowLeftRightLine}
+                                size="small"
+                                aria-label={`Shift branch for ${displayName}`}
+                                onClick={() => setShiftingCustomer(customer)}
+                              />
+                            </Focusable>
+                            <Tooltip size="sm">Click to shift customer to another branch</Tooltip>
                           </TooltipTrigger>
-                          <TooltipTrigger delay={250}>
-                            <IconButton
-                              icon={RiEditLine}
-                              size="small"
-                              aria-label={`Edit ${displayName}`}
-                              onClick={() => setEditingCustomer(customer)}
-                            />
-                            <Tooltip size="sm">Edit profile</Tooltip>
+                          <TooltipTrigger delay={120}>
+                            <Focusable>
+                              <IconButton
+                                icon={RiEditLine}
+                                size="small"
+                                aria-label={`Edit ${displayName}`}
+                                onClick={() => setEditingCustomer(customer)}
+                              />
+                            </Focusable>
+                            <Tooltip size="sm">Click to edit customer profile</Tooltip>
                           </TooltipTrigger>
                         </>
                       )}
@@ -905,26 +912,41 @@ export default function CustomersPage() {
 
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1">
-                          <IconButton
-                            icon={RiEyeLine}
-                            size="small"
-                            aria-label={`View ${displayName}`}
-                            onClick={() => setViewingCustomer(customer)}
-                          />
+                          <TooltipTrigger delay={120}>
+                            <Focusable>
+                              <IconButton
+                                icon={RiEyeLine}
+                                size="small"
+                                aria-label={`View ${displayName}`}
+                                onClick={() => setViewingCustomer(customer)}
+                              />
+                            </Focusable>
+                            <Tooltip size="sm">Click to open full customer profile</Tooltip>
+                          </TooltipTrigger>
                           {isAdmin && (
                             <>
-                              <IconButton
-                                icon={RiArrowLeftRightLine}
-                                size="small"
-                                aria-label={`Shift branch for ${displayName}`}
-                                onClick={() => setShiftingCustomer(customer)}
-                              />
-                              <IconButton
-                                icon={RiEditLine}
-                                size="small"
-                                aria-label={`Edit ${displayName}`}
-                                onClick={() => setEditingCustomer(customer)}
-                              />
+                              <TooltipTrigger delay={120}>
+                                <Focusable>
+                                  <IconButton
+                                    icon={RiArrowLeftRightLine}
+                                    size="small"
+                                    aria-label={`Shift branch for ${displayName}`}
+                                    onClick={() => setShiftingCustomer(customer)}
+                                  />
+                                </Focusable>
+                                <Tooltip size="sm">Click to shift customer to another branch</Tooltip>
+                              </TooltipTrigger>
+                              <TooltipTrigger delay={120}>
+                                <Focusable>
+                                  <IconButton
+                                    icon={RiEditLine}
+                                    size="small"
+                                    aria-label={`Edit ${displayName}`}
+                                    onClick={() => setEditingCustomer(customer)}
+                                  />
+                                </Focusable>
+                                <Tooltip size="sm">Click to edit customer profile</Tooltip>
+                              </TooltipTrigger>
                             </>
                           )}
                         </div>

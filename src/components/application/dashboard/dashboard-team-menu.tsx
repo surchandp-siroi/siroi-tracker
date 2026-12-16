@@ -156,7 +156,7 @@ export function DashboardTeamMenu({
   const navigate = useNavigate();
   const isMobile = useSyncExternalStore(subscribeMobile, mobileSnapshot, () => false);
 
-  const currentEmail = (activeUserEmail || user?.email || 'sharjuthoudam@siroiforex.com').toLowerCase().trim();
+  const currentEmail = (user?.email || activeUserEmail || '').toLowerCase().trim();
   const activeAuthUser = authorizedUsers.find(
     (u) => u.email.toLowerCase().trim() === currentEmail
   );

@@ -224,7 +224,7 @@ export default function DashboardLayout() {
   useEffect(() => {
     const onOpenProfile = () => {
       const { user: currentUser, activeUserEmail, authorizedUsers } = useAuthStore.getState();
-      const currentEmail = (activeUserEmail || currentUser?.email || 'sharjuthoudam@siroiforex.com').toLowerCase().trim();
+      const currentEmail = (currentUser?.email || activeUserEmail || '').toLowerCase().trim();
       const activeAuthUser = authorizedUsers.find(
         (u) => u.email.toLowerCase().trim() === currentEmail
       );
