@@ -752,12 +752,17 @@ export default function DataEntryTerminal() {
     // 48-hour EMI Date Correction Window for all Loan rows from Oct 2026 onward (Dec 16, 2026 12:00 PM IST -> Auto-locks Dec 18, 2026 12:00 PM IST)
     const EMI_DATE_UNLOCK_START_MS = new Date('2026-12-16T12:00:00+05:30').getTime();
     const EMI_DATE_UNLOCK_END_MS = EMI_DATE_UNLOCK_START_MS + 48 * 60 * 60 * 1000;
+    // 24-hour Loan Disbursement Date Correction Window for all Loan rows from Sep 2026 onward (Dec 18, 2026 10:15 AM IST -> Auto-locks Dec 19, 2026 10:15 AM IST)
+    const DISBURSED_DATE_UNLOCK_START_MS = new Date('2026-12-18T10:15:00+05:30').getTime();
+    const DISBURSED_DATE_UNLOCK_END_MS = DISBURSED_DATE_UNLOCK_START_MS + 24 * 60 * 60 * 1000;
     const nowTimestamp = nowTick;
     const isConsultantUnlockWindowActive = nowTimestamp < CONSULTANT_UNLOCK_END_MS;
     const isRepaymentBankUnlockWindowActive =
         nowTimestamp >= REPAYMENT_BANK_UNLOCK_START_MS && nowTimestamp < REPAYMENT_BANK_UNLOCK_END_MS;
     const isEmiDateUnlockWindowActive =
         nowTimestamp >= EMI_DATE_UNLOCK_START_MS && nowTimestamp < EMI_DATE_UNLOCK_END_MS;
+    const isDisbursedDateUnlockWindowActive =
+        nowTimestamp >= DISBURSED_DATE_UNLOCK_START_MS && nowTimestamp < DISBURSED_DATE_UNLOCK_END_MS;
 
     const consultantUnlockCountdown = (() => {
         if (!isConsultantUnlockWindowActive) return '';
@@ -787,20 +792,28 @@ export default function DataEntryTerminal() {
         return `${hrs}h ${mins}m left`;
     })();
 
-    // Show the 48-hour EMI Date Correction popup whenever a branch user opens Data Entry during the active window
+    const disbursedDateUnlockCountdown = (() => {
+        if (!isDisbursedDateUnlockWindowActive) return '';
+        const remainingMs = Math.max(0, DISBURSED_DATE_UNLOCK_END_MS - nowTimestamp);
+        const hrs = Math.floor(remainingMs / (1000 * 60 * 60));
+        const mins = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
+        return `${hrs}h ${mins}m left`;
+    })();
+
+    // Show the 24-hour Loan Disbursement Date Correction popup whenever a branch user opens Data Entry during the active window
     useEffect(() => {
         if (
             isInitialized &&
             user &&
             !isBackdoor &&
             user.role !== 'admin' &&
-            isEmiDateUnlockWindowActive &&
+            isDisbursedDateUnlockWindowActive &&
             !hasShownRepaymentBankModalRef.current
         ) {
             hasShownRepaymentBankModalRef.current = true;
             setShowRepaymentBankWindowModal(true);
         }
-    }, [isInitialized, user, isBackdoor, isEmiDateUnlockWindowActive]);
+    }, [isInitialized, user, isBackdoor, isDisbursedDateUnlockWindowActive]);
 
     const isItemMissingConsultantSinceAug2026 = (item: any) =>
         (item.category === 'Loan' || (!item.category && item.product)) &&
@@ -823,6 +836,17 @@ export default function DataEntryTerminal() {
         );
     };
 
+    const isItemEligibleForDisbursedDateCorrectionSinceSep2026 = (item: any) => {
+        const isLoan = item.category === 'Loan' || (!item.category && Boolean(item.product));
+        if (!isLoan) return false;
+        const effectiveDate = item._entryDate || (dateSelectionType === 'range' ? item.date || startDateStr : dateStr);
+        return Boolean(
+            (effectiveDate && effectiveDate >= '2026-09-01') ||
+            (item.date && item.date >= '2026-09-01') ||
+            (item.disbursedDate && item.disbursedDate >= '2026-09-01')
+        );
+    };
+
     const hasPendingRepaymentBank =
         isRepaymentBankUnlockWindowActive &&
         items.some(
@@ -837,10 +861,21 @@ export default function DataEntryTerminal() {
                 isItemEligibleForEmiDateCorrectionSinceOct2026(item) ||
                 Boolean((item as any)._isEmiDateCorrectionEditing)
         );
+    const hasPendingDisbursedDateCorrection =
+        isDisbursedDateUnlockWindowActive &&
+        items.some(
+            (item) =>
+                isItemEligibleForDisbursedDateCorrectionSinceSep2026(item) ||
+                Boolean((item as any)._isDisbursedDateCorrectionEditing)
+        );
     const hasPendingConsultant =
         isConsultantUnlockWindowActive &&
         items.some((item) => isItemMissingConsultantSinceAug2026(item) || Boolean((item as any)._isSessionEditing));
-    const hasPendingBackfill = hasPendingRepaymentBank || hasPendingEmiDateCorrection || hasPendingConsultant;
+    const hasPendingBackfill =
+        hasPendingRepaymentBank ||
+        hasPendingEmiDateCorrection ||
+        hasPendingDisbursedDateCorrection ||
+        hasPendingConsultant;
     const isBypassedForPendingBackfill = hasExistingEntry && hasPendingBackfill;
 
     const isNormallyGridBlocked =
@@ -854,7 +889,9 @@ export default function DataEntryTerminal() {
     const canModify = (allowEdit || isExecutiveOverride) && !isGridBlocked;
     const isRepaymentBankOnlyBackfill = !normallyCanModify && isBypassedForPendingBackfill && hasPendingRepaymentBank;
     const isEmiDateOnlyBackfill = !normallyCanModify && isBypassedForPendingBackfill && hasPendingEmiDateCorrection;
-    const isFieldRestrictedBackfill = isRepaymentBankOnlyBackfill || isEmiDateOnlyBackfill;
+    const isDisbursedDateOnlyBackfill = !normallyCanModify && isBypassedForPendingBackfill && hasPendingDisbursedDateCorrection;
+    const isFieldRestrictedBackfill =
+        isRepaymentBankOnlyBackfill || isEmiDateOnlyBackfill || isDisbursedDateOnlyBackfill;
 
     // Derive active branch name and scoped staff list for the Staff Name dropdown
     const activeBranchName = branches.find(b => b.id === activeBranchId)?.name ?? '';
@@ -1882,19 +1919,35 @@ export default function DataEntryTerminal() {
                 isEmiDateUnlockWindowActive &&
                 (Boolean((arr[index] as any)._entryId) || hasExistingEntry) &&
                 isItemEligibleForEmiDateCorrectionSinceOct2026(arr[index]);
+            const isDisbursedDateCorrectionTarget =
+                key === 'disbursedDate' &&
+                isDisbursedDateUnlockWindowActive &&
+                (Boolean((arr[index] as any)._entryId) || hasExistingEntry) &&
+                isItemEligibleForDisbursedDateCorrectionSinceSep2026(arr[index]);
 
-            // Keep frozen/saved rows locked on all other fields during EMI-only correction
-            const isLockedRowEmiOnlyEdit =
-                isEmiDateCorrectionTarget &&
+            // Keep frozen/saved/past-60-day rows locked on all other fields during date-only correction
+            const rowCreatedAt = (arr[index] as any)._entryCreatedAt || entryCreatedAt;
+            const rowIsPast60Days =
+                Boolean((arr[index] as any)._entryId) &&
+                Boolean(rowCreatedAt) &&
+                Math.floor((nowTimestamp - new Date(rowCreatedAt).getTime()) / (1000 * 60 * 60 * 24)) > 60 &&
+                !isExecutiveOverride;
+            const isLockedRowDateOnlyEdit =
+                (isEmiDateCorrectionTarget || isDisbursedDateCorrectionTarget) &&
                 !Boolean((arr[index] as any)._isSessionEditing) &&
-                (arr[index].fileStatus === 'Disbursed' || isEmiDateOnlyBackfill || Boolean((arr[index] as any)._loadedMissingRepaymentBank));
+                (arr[index].fileStatus === 'Disbursed' ||
+                    rowIsPast60Days ||
+                    isEmiDateOnlyBackfill ||
+                    isDisbursedDateOnlyBackfill ||
+                    Boolean((arr[index] as any)._loadedMissingRepaymentBank));
 
             arr[index] = {
                 ...arr[index],
                 [key]: nextVal,
-                ...(isLockedRowEmiOnlyEdit ? {} : { _isSessionEditing: true }),
+                ...(isLockedRowDateOnlyEdit ? {} : { _isSessionEditing: true }),
                 ...(isRepaymentBankBackfillTarget ? { _isRepaymentBankBackfillEditing: true } : {}),
                 ...(isEmiDateCorrectionTarget ? { _isEmiDateCorrectionEditing: true } : {}),
+                ...(isDisbursedDateCorrectionTarget ? { _isDisbursedDateCorrectionEditing: true } : {}),
             } as any;
 
             // Auto-populate basic customer info when selected from Customer Data Portal dropdown
@@ -2063,7 +2116,7 @@ export default function DataEntryTerminal() {
         fetchCache.current = {};
 
         const stripMeta = (it: any) => {
-            const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _isEmiDateCorrectionEditing, _loadedMissingRepaymentBank, ...rest } = it;
+            const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _isEmiDateCorrectionEditing, _isDisbursedDateCorrectionEditing, _loadedMissingRepaymentBank, ...rest } = it;
             return rest;
         };
 
@@ -2230,8 +2283,15 @@ export default function DataEntryTerminal() {
             return;
         }
 
+        if (nowTimestamp >= DISBURSED_DATE_UNLOCK_END_MS && items.some((it) => Boolean((it as any)._isDisbursedDateCorrectionEditing))) {
+            setError('The 24-hour Loan Disbursement Date correction window closed on 19 Dec 2026 at 10:15 AM IST. Saved entries are now locked.');
+            return;
+        }
+
         const hasRepaymentBankBackfillEdits = items.some((it) => Boolean((it as any)._isRepaymentBankBackfillEditing));
         const hasEmiDateCorrectionEdits = items.some((it) => Boolean((it as any)._isEmiDateCorrectionEditing));
+        const hasDisbursedDateCorrectionEdits = items.some((it) => Boolean((it as any)._isDisbursedDateCorrectionEditing));
+        const hasAnyDateCorrectionEdits = hasEmiDateCorrectionEdits || hasDisbursedDateCorrectionEdits;
         const isPureRepaymentBankBackfillSave =
             isRepaymentBankOnlyBackfill ||
             (hasExistingEntry &&
@@ -2241,15 +2301,17 @@ export default function DataEntryTerminal() {
                         !Boolean((it as any)._isSessionEditing) ||
                         Boolean((it as any)._isRepaymentBankBackfillEditing)
                 ));
-        const isPureEmiDateCorrectionSave =
+        const isPureDateCorrectionSave =
             !isPureRepaymentBankBackfillSave &&
             (isEmiDateOnlyBackfill ||
+                isDisbursedDateOnlyBackfill ||
                 (hasExistingEntry &&
-                    hasEmiDateCorrectionEdits &&
+                    hasAnyDateCorrectionEdits &&
                     items.every(
                         (it) =>
                             !Boolean((it as any)._isSessionEditing) ||
-                            Boolean((it as any)._isEmiDateCorrectionEditing)
+                            Boolean((it as any)._isEmiDateCorrectionEditing) ||
+                            Boolean((it as any)._isDisbursedDateCorrectionEditing)
                     )));
 
         if (isPureRepaymentBankBackfillSave) {
@@ -2280,18 +2342,37 @@ export default function DataEntryTerminal() {
                     return;
                 }
             }
-        } else if (isPureEmiDateCorrectionSave) {
+        } else if (isPureDateCorrectionSave) {
             const editedRows = items
                 .map((item, idx) => ({ item, idx }))
-                .filter(({ item }) => Boolean((item as any)._isEmiDateCorrectionEditing));
+                .filter(
+                    ({ item }) =>
+                        Boolean((item as any)._isEmiDateCorrectionEditing) ||
+                        Boolean((item as any)._isDisbursedDateCorrectionEditing)
+                );
 
             if (editedRows.length === 0) {
-                setError('Please update at least one EMI Date before saving.');
+                const msg = isDisbursedDateUnlockWindowActive
+                    ? 'Please update at least one Loan Disbursement Date before saving.'
+                    : 'Please update at least one EMI Date before saving.';
+                setError(msg);
                 return;
             }
 
             for (const { item, idx } of editedRows) {
-                if ((item.fileStatus === 'Disbursed' || item.disbursedDate) && (!item.emiDate || !item.emiDate.trim() || item.emiDate.trim() === '-')) {
+                const editedDisbursed = Boolean((item as any)._isDisbursedDateCorrectionEditing);
+                const editedEmi = Boolean((item as any)._isEmiDateCorrectionEditing);
+                if (editedDisbursed && item.fileStatus === 'Disbursed' && (!item.disbursedDate || !item.disbursedDate.trim() || item.disbursedDate.trim() === '-')) {
+                    const msg = `Row ${idx + 1} (${item.customerName || 'Customer'}): Disbursement Date is mandatory for disbursed loans.`;
+                    setError(msg);
+                    toast.error('Disbursement Date is mandatory', {
+                        id: 'disbursed-date-required',
+                        description: msg,
+                    });
+                    scrollToRowAndField(idx, 'disbursedDate');
+                    return;
+                }
+                if (editedEmi && (item.fileStatus === 'Disbursed' || item.disbursedDate) && (!item.emiDate || !item.emiDate.trim() || item.emiDate.trim() === '-')) {
                     const msg = `Row ${idx + 1} (${item.customerName || 'Customer'}): EMI Date is mandatory for disbursed loans.`;
                     setError(msg);
                     toast.error('EMI Date is mandatory', {
@@ -2304,11 +2385,11 @@ export default function DataEntryTerminal() {
                 if (isEmiDateInvalidVsDisbursed(item.emiDate, item.disbursedDate)) {
                     const msg = `Row ${idx + 1} (${item.customerName || 'Customer'}): EMI Date (${normalizeIsoDateOnly(item.emiDate)}) must be strictly later than Disbursement Date (${normalizeIsoDateOnly(item.disbursedDate)}).`;
                     setError(msg);
-                    toast.error('Invalid EMI Date', {
+                    toast.error('Invalid Disbursement / EMI Date', {
                         id: 'emi-after-disbursed-error',
                         description: msg,
                     });
-                    scrollToRowAndField(idx, 'emiDate');
+                    scrollToRowAndField(idx, editedDisbursed && !editedEmi ? 'disbursedDate' : 'emiDate');
                     return;
                 }
             }
@@ -2320,7 +2401,8 @@ export default function DataEntryTerminal() {
                     Boolean((item as any)._entryId) &&
                     !Boolean((item as any)._isSessionEditing) &&
                     !Boolean((item as any)._isRepaymentBankBackfillEditing) &&
-                    !Boolean((item as any)._isEmiDateCorrectionEditing);
+                    !Boolean((item as any)._isEmiDateCorrectionEditing) &&
+                    !Boolean((item as any)._isDisbursedDateCorrectionEditing);
                 if (isUntouchedExistingRow) continue;
 
                 if (!item.customerName || !item.customerName.trim()) {
@@ -2377,6 +2459,7 @@ export default function DataEntryTerminal() {
                     }
                     if (
                         !Boolean((item as any)._isEmiDateCorrectionEditing) &&
+                        !Boolean((item as any)._isDisbursedDateCorrectionEditing) &&
                         (!item.repaymentBank || !item.repaymentBank.trim() || item.repaymentBank.trim() === '-')
                     ) {
                         const msg = `Row ${i + 1} (${item.customerName || 'Customer'}) cannot be saved as Disbursed. Repayment Bank is mandatory for disbursed loans.`;
@@ -2406,7 +2489,7 @@ export default function DataEntryTerminal() {
                     mode: entryMode,
                     recordType: 'achievement',
                     items: items.map(it => {
-                        const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _isEmiDateCorrectionEditing, _loadedMissingRepaymentBank, ...rest } = it as any;
+                        const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _isEmiDateCorrectionEditing, _isDisbursedDateCorrectionEditing, _loadedMissingRepaymentBank, ...rest } = it as any;
                         return rest;
                     }),
                     totalAmount,
@@ -2505,7 +2588,7 @@ export default function DataEntryTerminal() {
                 });
 
                 const stripItemMeta = (it: any) => {
-                    const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _isEmiDateCorrectionEditing, _loadedMissingRepaymentBank, ...rest } = it;
+                    const { _entryId, _entryDate, _entryMode, _entryCreatedAt, _isSessionEditing, _isRepaymentBankBackfillEditing, _isEmiDateCorrectionEditing, _isDisbursedDateCorrectionEditing, _loadedMissingRepaymentBank, ...rest } = it;
                     return rest;
                 };
 
@@ -2518,6 +2601,7 @@ export default function DataEntryTerminal() {
                             Boolean(it._isSessionEditing) ||
                             Boolean(it._isRepaymentBankBackfillEditing) ||
                             Boolean(it._isEmiDateCorrectionEditing) ||
+                            Boolean(it._isDisbursedDateCorrectionEditing) ||
                             !Boolean(it._entryId)
                     );
                     if (!hasDirtyItemInGroup) continue;
@@ -3764,6 +3848,18 @@ export default function DataEntryTerminal() {
                             </p>
                         </div>
 
+                        {hasExistingEntry && hasPendingDisbursedDateCorrection && (
+                            <Chip
+                                variant="caption"
+                                color="yellow"
+                                title="Loan Disbursement Dates from September 2026 onward are open for correction for 24 hours (Dec 18, 2026 10:15 AM IST -> Dec 19, 2026 10:15 AM IST). All other fields on saved loans remain locked."
+                                className="gap-1 py-1"
+                            >
+                                <RiTimeLine className="size-3.5 shrink-0" aria-hidden />
+                                <span>Disb. Date Correction ({disbursedDateUnlockCountdown})</span>
+                            </Chip>
+                        )}
+
                         {hasExistingEntry && hasPendingEmiDateCorrection && (
                             <Chip
                                 variant="caption"
@@ -4012,6 +4108,10 @@ export default function DataEntryTerminal() {
                                             isEmiDateUnlockWindowActive &&
                                             (isItemEligibleForEmiDateCorrectionSinceOct2026(item) ||
                                                 Boolean((item as any)._isEmiDateCorrectionEditing));
+                                        const isDisbursedDateCorrectionRow =
+                                            isDisbursedDateUnlockWindowActive &&
+                                            (isItemEligibleForDisbursedDateCorrectionSinceSep2026(item) ||
+                                                Boolean((item as any)._isDisbursedDateCorrectionEditing));
 
                                         const isFullyCompletedDisbursement = isLoan
                                             ? (item.fileStatus === 'Disbursed' &&
@@ -4038,6 +4138,7 @@ export default function DataEntryTerminal() {
                                             isLockedPostBackfillWindow ||
                                             isRepaymentBankOnlyRow ||
                                             isEmiDateOnlyBackfill ||
+                                            isDisbursedDateOnlyBackfill ||
                                             (!canModify && !item.isManual) ||
                                             isRowFrozen;
                                         // Repayment Bank is strictly LOCKED on saved/legacy/frozen loan rows (72h backfill closed)
@@ -4045,6 +4146,12 @@ export default function DataEntryTerminal() {
                                             ? true
                                             : isRepaymentBankOnlyRow
                                                 ? !isRepaymentBankBackfillRow
+                                                : isFieldDisabled;
+                                        // Loan Disbursement Date is open for correction on ALL Loan entries from Sep 2026 onward during the 24h window
+                                        const isDisbursedDateFieldDisabled = isForex
+                                            ? true
+                                            : isDisbursedDateCorrectionRow
+                                                ? false
                                                 : isFieldDisabled;
                                         // EMI Date is open for correction on ALL Loan entries from Oct 2026 onward during the 48h window
                                         const isEmiDateFieldDisabled = isForex
@@ -4535,11 +4642,15 @@ export default function DataEntryTerminal() {
                                                 </TableCell>
 
                                                 {/* 20. Disbursed Date — BoardUI Strict Calendar-Only */}
-                                                <TableCell className="py-2 px-2 align-middle">
+                                                <TableCell id={`cell-row-${originalIndex}-disbursedDate`} className="py-2 px-2 align-middle">
                                                     <InlineDatePicker
-                                                        disabled={isFieldDisabled || isForex}
+                                                        disabled={isDisbursedDateFieldDisabled}
                                                         allowClear
                                                         placeholder="Disbursed dt"
+                                                        className={cx(
+                                                            !isForex && isFieldMissing(item, 'disbursedDate') && 'border-border-error-default ring-1 ring-border-error-default/50',
+                                                            !isForex && isDisbursedDateCorrectionRow && isFieldDisabled && !isFieldMissing(item, 'disbursedDate') && 'border-accent-500/60'
+                                                        )}
                                                         value={isForex ? (item.date || defaultRowDate) : (item.disbursedDate || '')}
                                                         onChange={(val: string) => handleUpdateItem(originalIndex, 'disbursedDate', val)}
                                                     />
@@ -4764,6 +4875,18 @@ export default function DataEntryTerminal() {
                                                                 >
                                                                     <RiTimeLine className="size-3 shrink-0" aria-hidden />
                                                                     <span>Connector ({consultantUnlockCountdown})</span>
+                                                                </Chip>
+                                                            )}
+
+                                                            {isDisbursedDateCorrectionRow && isFieldDisabled && (
+                                                                <Chip
+                                                                    variant="caption"
+                                                                    color="yellow"
+                                                                    className="gap-1 py-1"
+                                                                    title="Loan Disbursement Date is open for correction for 24 hours from Dec 18, 2026 10:15 AM IST (September 2026 onward)."
+                                                                >
+                                                                    <RiTimeLine className="size-3 shrink-0" aria-hidden />
+                                                                    <span>Disb. Open ({disbursedDateUnlockCountdown})</span>
                                                                 </Chip>
                                                             )}
 
@@ -5757,42 +5880,42 @@ export default function DataEntryTerminal() {
                         <BuiModalHeader
                             icon={RiTimeLine}
                             tone="primary"
-                            title="EMI Date Correction Open (48 Hours)"
-                            description="Correct Loan EMI Dates from October 2026 onward before the window auto-locks."
+                            title="Loan Disbursement Date Open (24 Hours)"
+                            description="Correct Loan Disbursement Dates from September 2026 onward before the window auto-locks."
                         />
                         <BuiModalBody className="flex flex-col gap-4 px-6">
                             <p className="text-body-2-regular text-text-secondary">
-                                All Loan <strong className="text-body-2-medium text-text-primary">EMI Dates from October 2026 onward</strong> are temporarily unlocked for correction for{' '}
-                                <strong className="text-body-2-medium text-text-primary">48 hours</strong> starting from{' '}
-                                <strong className="text-body-2-medium text-text-primary">12:00 PM on 16 December 2026</strong>.
+                                Only Loan <strong className="text-body-2-medium text-text-primary">Disbursement Dates from September 2026 onward</strong> are temporarily unlocked for correction for{' '}
+                                <strong className="text-body-2-medium text-text-primary">24 hours</strong> starting from{' '}
+                                <strong className="text-body-2-medium text-text-primary">10:15 AM on 18 December 2026</strong>.
                             </p>
 
                             <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-4">
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="text-caption-1-medium text-text-tertiary">Window opens</span>
                                     <span className="text-body-2-medium tabular-nums text-text-primary">
-                                        16 Dec 2026, 12:00 PM IST
+                                        18 Dec 2026, 10:15 AM IST
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between gap-2">
                                     <span className="text-caption-1-medium text-text-tertiary">Auto-locks on</span>
                                     <span className="text-body-2-medium tabular-nums text-text-primary">
-                                        18 Dec 2026, 12:00 PM IST
+                                        19 Dec 2026, 10:15 AM IST
                                     </span>
                                 </div>
-                                {emiDateUnlockCountdown && (
+                                {disbursedDateUnlockCountdown && (
                                     <div className="flex items-center justify-between gap-2 border-t border-separator-border pt-2.5">
                                         <span className="text-caption-1-medium text-text-tertiary">Time remaining</span>
                                         <Chip variant="caption" color="yellow" className="gap-1">
                                             <RiTimeLine className="size-3 shrink-0" aria-hidden />
-                                            <span className="tabular-nums">{emiDateUnlockCountdown}</span>
+                                            <span className="tabular-nums">{disbursedDateUnlockCountdown}</span>
                                         </Chip>
                                     </div>
                                 )}
                             </div>
 
                             <p className="text-caption-1-regular text-text-tertiary">
-                                <strong className="text-caption-1-semibold text-text-secondary">Important:</strong> Repayment Bank is now locked on saved loans. Every <strong className="text-caption-1-semibold text-text-secondary">EMI Date</strong> must be strictly later than the <strong className="text-caption-1-semibold text-text-secondary">Disbursement Date</strong>. Remember to click <strong className="text-caption-1-semibold text-text-secondary">Save Record</strong> after updating.
+                                <strong className="text-caption-1-semibold text-text-secondary">Important:</strong> Only the <strong className="text-caption-1-semibold text-text-secondary">Disbursement Date</strong> field on Loan rows from September 2026 onward is unlocked (all other locked fields stay locked). Every <strong className="text-caption-1-semibold text-text-secondary">EMI Date</strong> must still be strictly later than the Disbursement Date. Remember to click <strong className="text-caption-1-semibold text-text-secondary">Save Record</strong> after updating.
                             </p>
                         </BuiModalBody>
                         <BuiModalFooter>
